@@ -11,21 +11,14 @@ namespace PoncePuck.Keybinds
             Debug.Log("[PPKB] " + t);
             try
             {
-                // B310: Use ChatManager.AddChatMessage(ChatMessage)
-                var chatMgr = NetworkBehaviourSingleton<ChatManager>.Instance;
+                // ChatManager.AddChatMessage(ChatMessage) is the single local entry point for chat rows.
+                var chatMgr = PoncePuck.Compat.Game.ChatManager;
                 if (chatMgr != null)
                 {
-                    var msg = new ChatMessage();
-                    msg.Content = new FixedString512Bytes(t);
-                    msg.IsSystem = true;
-                    chatMgr.AddChatMessage(msg);
-                    return;
+                    // CreateSystem stamps the message time; an unstamped row counts as already
+                    // expired and would be faded out the moment it appears.
+                    chatMgr.AddChatMessage(ChatMessage.CreateSystem(t));
                 }
-                // Fallback: reflection on UIChat
-                var ui = GetUIChatObj();
-                var add = ui != null ? ui.GetType().GetMethod("AddChatMessage",
-                              BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null;
-                if (add != null) add.Invoke(ui, new object[] { t });
             }
             catch { }
         }

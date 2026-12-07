@@ -64,20 +64,23 @@ namespace PoncePuck.Keybinds
             HookPositionChangeEvents();
         }
         
+        // B1572: typed events. PlayerGameStateChanged carries team / role / phase changes and
+        // PlayerPositionChanged fires when a player claims or leaves a position (LW, C, G, ...).
+        // Both fire for every player, so filter to the local one. The delegate instances are kept
+        // because EventManager.Unsubscribe matches by delegate reference.
+        private Action<PlayerGameStateChanged> _onPlayerGameStateChanged;
+        private Action<PlayerPositionChanged> _onPlayerPositionChanged;
+
         private void HookPositionChangeEvents()
         {
             if (_eventHooked) return;
             
             try
             {
-                // The event is "Event_OnRoleChanged" - NOT "Event_OnPlayerRoleChanged", and there is
-                // no "Event_OnPlayerPositionChanged" at all. Those two names were carried over from
-                // an older build and do not exist in b1117 (verified against the string table in
-                // libs/Puck.dll). AddEventListener happily registers an unknown name, so this hook
-                // reported success and then never fired once - which is why per-position FOV /
-                // sensitivity / minimap overrides silently stopped being applied.
-                EventManager.AddEventListener("Event_OnRoleChanged", new Action<Dictionary<string, object>>(OnPlayerRoleChanged));
-                EventManager.AddEventListener("Event_OnPlayerStateChanged", new Action<Dictionary<string, object>>(OnPlayerPositionChanged));
+                if (_onPlayerGameStateChanged == null) _onPlayerGameStateChanged = OnPlayerRoleChanged;
+                if (_onPlayerPositionChanged == null) _onPlayerPositionChanged = OnPlayerPositionChanged;
+                EventManager.Subscribe(_onPlayerGameStateChanged);
+                EventManager.Subscribe(_onPlayerPositionChanged);
                 _eventHooked = true;
                 Debug.Log("[PPKB] Hooked position change events");
             }
@@ -87,10 +90,11 @@ namespace PoncePuck.Keybinds
             }
         }
         
-        private void OnPlayerRoleChanged(Dictionary<string, object> message)
+        private void OnPlayerRoleChanged(PlayerGameStateChanged message)
         {
             try
             {
+                if (message.Player == null || !message.Player.IsLocalPlayer) return;
                 // Clear cache so we re-read position
                 _cachedPlayerObj = null;
                 RefreshSuppression();
@@ -98,10 +102,11 @@ namespace PoncePuck.Keybinds
             catch (Exception ex) { DebugLog($"[PPKB] OnPlayerRoleChanged error: {ex.Message}"); }
         }
         
-        private void OnPlayerPositionChanged(Dictionary<string, object> message)
+        private void OnPlayerPositionChanged(PlayerPositionChanged message)
         {
             try
             {
+                if (message.Player == null || !message.Player.IsLocalPlayer) return;
                 // Clear cache so we re-read position
                 _cachedPlayerObj = null;
                 RefreshSuppression();
@@ -122,9 +127,8 @@ namespace PoncePuck.Keybinds
             
             try
             {
-                // EventManager is static in B310
-                EventManager.RemoveEventListener("Event_OnPlayerRoleChanged", new Action<Dictionary<string, object>>(OnPlayerRoleChanged));
-                EventManager.RemoveEventListener("Event_OnPlayerPositionChanged", new Action<Dictionary<string, object>>(OnPlayerPositionChanged));
+                if (_onPlayerGameStateChanged != null) EventManager.Unsubscribe(_onPlayerGameStateChanged);
+                if (_onPlayerPositionChanged != null) EventManager.Unsubscribe(_onPlayerPositionChanged);
                 _eventHooked = false;
             }
             catch { }
@@ -285,6 +289,16 @@ namespace PoncePuck.Keybinds
                     _cachedPlayerObj = null; // fell through, re-scan below
                 }
 
+                // B1572: the game tracks the local player itself - no scene scan needed.
+                var registryPlayer = PoncePuck.Compat.Game.LocalPlayer;
+                if (registryPlayer != null && TryReadPosition(registryPlayer, out HockeyPosition registryPos))
+                {
+                    _cachedPlayerObj = registryPlayer;
+                    _cachedPosition = registryPos;
+                    _cachedIsGoalie = (registryPos == HockeyPosition.Goalie);
+                    return registryPos;
+                }
+
                 // PERFORMANCE: Throttle expensive player scan
                 float now = Time.unscaledTime;
                 if (now < _nextPlayerScanTime)
@@ -439,10 +453,10 @@ namespace PoncePuck.Keybinds
                     // Also block ESC if standalone info dialog is open
                     try
                     {
-                        var uiDoc = UnityEngine.Object.FindFirstObjectByType<UnityEngine.UIElements.UIDocument>(UnityEngine.FindObjectsInactive.Include);
-                        if (uiDoc != null && uiDoc.rootVisualElement != null)
+                        var uiRoot = PoncePuck.Compat.Game.Root;
+                        if (uiRoot != null)
                         {
-                            var overlay = uiDoc.rootVisualElement.Q("StandalonePlayerInfoOverlay");
+                            var overlay = uiRoot.Q("StandalonePlayerInfoOverlay");
                             // Check if overlay exists and is in the hierarchy (parent != null means it's attached)
                             if (overlay != null && overlay.parent != null)
                             {
@@ -466,10 +480,9 @@ namespace PoncePuck.Keybinds
         {
             if (_cachedSettingsManagerType != null) return _cachedSettingsManagerType;
             
-            _cachedSettingsManagerType = Type.GetType("SettingsManager, Assembly-CSharp") 
-                ?? AppDomain.CurrentDomain.GetAssemblies()
-                    .SelectMany(a => { try { return a.GetTypes(); } catch (Exception ex) { DebugLog($"[PPKB] Error loading types from assembly: {ex.Message}"); return new Type[0]; } })
-                    .FirstOrDefault(t => t.Name == "SettingsManager");
+            // The game's static SettingsManager (Puck.dll in B1572). Referenced directly: a by-name
+            // scan of every loaded assembly could pick up another mod's type with the same name.
+            _cachedSettingsManagerType = typeof(global::SettingsManager);
             return _cachedSettingsManagerType;
         }
         
@@ -900,41 +913,19 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                // Read SettingsManager.Handedness (PlayerHandedness enum: None/Left/Right).
-                // The game persists this via SaveManager.SetEnum -> PlayerPrefs.SetInt,
-                // so reading PlayerPrefs.GetString would always return "".
-                var tSettingsManager = GetSettingsManagerType();
-                var fi = tSettingsManager?.GetField("Handedness", BindingFlags.Static | BindingFlags.Public);
-                if (fi != null)
+                // SettingsManager.Handedness is a PlayerHandedness enum (None/Left/Right). The game
+                // persists it via SaveManager.SetEnum -> PlayerPrefs.SetInt, so reading
+                // PlayerPrefs.GetString would always return "". (It became a property in B1572.)
+                var current = SettingsManager.Handedness;
+                if (current != PlayerHandedness.None)
                 {
-                    var val = fi.GetValue(null);
-                    if (val != null)
-                    {
-                        string hand = val.ToString();
-                        Debug.Log($"[PPKB] Read Handedness from SettingsManager: {hand}");
-                        return hand;
-                    }
+                    string hand = current.ToString();
+                    Debug.Log($"[PPKB] Read Handedness from SettingsManager: {hand}");
+                    return hand;
                 }
             }
             catch (Exception ex) { DebugLog($"[PPKB] GetCurrentHandedness error: {ex.Message}"); }
             return "Right";
-        }
-
-        // Resolve PlayerHandedness enum type via the UpdateHandedness method signature.
-        private static Type _cachedHandednessEnumType;
-        private Type GetPlayerHandednessType()
-        {
-            if (_cachedHandednessEnumType != null) return _cachedHandednessEnumType;
-            try
-            {
-                var tSettingsManager = GetSettingsManagerType();
-                var mi = tSettingsManager?.GetMethod("UpdateHandedness", BindingFlags.Static | BindingFlags.Public);
-                var ps = mi?.GetParameters();
-                if (ps != null && ps.Length == 1 && ps[0].ParameterType.IsEnum)
-                    _cachedHandednessEnumType = ps[0].ParameterType;
-            }
-            catch { }
-            return _cachedHandednessEnumType;
         }
         
         private float GetCurrentStickSensitivity()
@@ -1173,8 +1164,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateFov", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { targetFOV });
+                    // B1572: SettingsManager.UpdateFov is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetFov(targetFOV);
                     Debug.Log($"[PPKB] Applied FOV {targetFOV} for {position}");
                     return;
                 }
@@ -1208,8 +1200,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateCameraAngle", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { angle });
+                    // B1572: SettingsManager.UpdateCameraAngle is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetCameraAngle(angle);
                     Debug.Log($"[PPKB] Applied camera angle {angle} for {position}");
                 }
             }
@@ -1223,29 +1216,13 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                // The game's UpdateHandedness takes a PlayerHandedness enum, not a string —
-                // boxing a string into the object[] caused a silent reflection failure.
-                var tSettingsManager = GetSettingsManagerType();
-                if (tSettingsManager == null) return;
-
-                var tHand = GetPlayerHandednessType();
-                if (tHand == null)
-                {
-                    Debug.LogWarning("[PPKB] PlayerHandedness enum not found");
-                    return;
-                }
-
                 string normalized = handedness?.Trim() ?? "";
                 bool wantLeft = normalized.StartsWith("L", StringComparison.OrdinalIgnoreCase);
-                string enumName = wantLeft ? "Left" : "Right";
+                var value = wantLeft ? PlayerHandedness.Left : PlayerHandedness.Right;
 
-                object enumValue;
-                try { enumValue = Enum.Parse(tHand, enumName, true); }
-                catch { enumValue = Enum.Parse(tHand, "Right", true); }
-
-                var miUpdate = tSettingsManager.GetMethod("UpdateHandedness", BindingFlags.Static | BindingFlags.Public);
-                miUpdate?.Invoke(null, new object[] { enumValue });
-                Debug.Log($"[PPKB] Applied handedness {enumName} for {position}");
+                // B1572: SettingsManager.UpdateHandedness is private; raise the change-request event.
+                PoncePuck.Compat.Game.SetHandedness(value);
+                Debug.Log($"[PPKB] Applied handedness {value} for {position}");
             }
             catch (Exception ex)
             {
@@ -1262,8 +1239,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateGlobalStickSensitivity", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { sensitivity });
+                    // B1572: SettingsManager.UpdateGlobalStickSensitivity is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetGlobalStickSensitivity(sensitivity);
                     Debug.Log($"[PPKB] Applied stick sensitivity {sensitivity} for {position}");
                 }
             }
@@ -1282,8 +1260,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateLookSensitivity", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { sensitivity });
+                    // B1572: SettingsManager.UpdateLookSensitivity is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetLookSensitivity(sensitivity);
                     Debug.Log($"[PPKB] Applied look sensitivity {sensitivity} for {position}");
                 }
             }
@@ -1302,8 +1281,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateChatOpacity", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { opacity });
+                    // B1572: SettingsManager.UpdateChatOpacity is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetChatOpacity(opacity);
                     Debug.Log($"[PPKB] Applied chat opacity {opacity} for {position}");
                 }
             }
@@ -1322,8 +1302,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateChatScale", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { scale });
+                    // B1572: SettingsManager.UpdateChatScale is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetChatScale(scale);
                     Debug.Log($"[PPKB] Applied chat scale {scale} for {position}");
                 }
             }
@@ -1342,8 +1323,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateMinimapOpacity", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { opacity });
+                    // B1572: SettingsManager.UpdateMinimapOpacity is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetMinimapOpacity(opacity);
                     Debug.Log($"[PPKB] Applied minimap opacity {opacity} for {position}");
                 }
             }
@@ -1362,8 +1344,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateMinimapBackgroundOpacity", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { opacity });
+                    // B1572: SettingsManager.UpdateMinimapBackgroundOpacity is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetMinimapBackgroundOpacity(opacity);
                     Debug.Log($"[PPKB] Applied minimap background opacity {opacity} for {position}");
                 }
             }
@@ -1382,8 +1365,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateMinimapHorizontalPosition", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { position });
+                    // B1572: SettingsManager.UpdateMinimapHorizontalPosition is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetMinimapHorizontalPosition(position);
                     Debug.Log($"[PPKB] Applied minimap horizontal position {position} for {hockeyPosition}");
                 }
             }
@@ -1402,8 +1386,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateMinimapVerticalPosition", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { position });
+                    // B1572: SettingsManager.UpdateMinimapVerticalPosition is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetMinimapVerticalPosition(position);
                     Debug.Log($"[PPKB] Applied minimap vertical position {position} for {hockeyPosition}");
                 }
             }
@@ -1422,8 +1407,9 @@ namespace PoncePuck.Keybinds
                 
                 if (instance != null && tSettingsManager != null)
                 {
-                    var miUpdate = tSettingsManager.GetMethod("UpdateMinimapScale", BindingFlags.Static | BindingFlags.Public);
-                    miUpdate?.Invoke(null, new object[] { scale });
+                    // B1572: SettingsManager.UpdateMinimapScale is private; raise the same change-request
+                    // event the settings screen does (applies, saves and re-broadcasts the value).
+                    PoncePuck.Compat.Game.SetMinimapScale(scale);
                     Debug.Log($"[PPKB] Applied minimap scale {scale} for {position}");
                 }
             }

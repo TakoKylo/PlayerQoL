@@ -298,13 +298,13 @@ namespace PoncePuck.LocalMute
             string serverName = "";
             try
             {
-                var playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                if (playerManager != null && ulong.TryParse(steamId, out ulong steamIdUlong))
+                // B1572: players come from PlayerRegistry; Number is a plain int now.
+                if (ulong.TryParse(steamId, out ulong steamIdUlong))
                 {
-                    var player = playerManager.GetPlayers(false)?.FirstOrDefault(p => RosterSnapshot.GetSteamId(p) == steamIdUlong);
-                    if (player != null && player.Number != null)
+                    var player = PoncePuck.Compat.Game.Players.FirstOrDefault(p => RosterSnapshot.GetSteamId(p) == steamIdUlong);
+                    if (player != null)
                     {
-                        playerNum = player.Number.Value.ToString();
+                        playerNum = player.Number.ToString();
                     }
                 }
                 serverName = GetCurrentServerName();
@@ -391,15 +391,8 @@ namespace PoncePuck.LocalMute
         {
             try
             {
-                // Get all players from PlayerManager
-                var playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                if (playerManager == null)
-                {
-                    LogHelper.Log("[LocalMute] PlayerManager not found - cannot track players");
-                    return;
-                }
-
-                var allPlayers = playerManager.GetPlayers(includeReplay: false);
+                // B1572: all players come from the static PlayerRegistry
+                var allPlayers = PoncePuck.Compat.Game.Players;
                 if (allPlayers == null || allPlayers.Count == 0)
                 {
                     LogHelper.Log("[LocalMute] No players to track");
@@ -409,15 +402,15 @@ namespace PoncePuck.LocalMute
                 int tracked = 0;
                 foreach (var player in allPlayers)
                 {
-                    if (player == null || player.Username == null) continue;
+                    if (player == null) continue;
                     
                     var sid = RosterSnapshot.GetSteamId(player);
                     if (sid == 0) continue;
 
-                    var playerName = player.Username.Value.ToString();
+                    var playerName = PoncePuck.Compat.Game.Username(player);
                     if (string.IsNullOrEmpty(playerName)) continue;
 
-                    string playerNum = player.Number?.Value.ToString() ?? "?";
+                    string playerNum = player.Number.ToString();
                     LogHelper.Log($"[LocalMute] Tracking player #{playerNum} {playerName} (SteamID: {sid})");
 
                     TrackRecentPlayer(sid.ToString(), playerName, $"https://steamcommunity.com/profiles/{sid}");
@@ -442,13 +435,13 @@ namespace PoncePuck.LocalMute
             string serverName = "";
             try
             {
-                var playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                if (playerManager != null && ulong.TryParse(steamId, out ulong steamIdUlong))
+                // B1572: players come from PlayerRegistry; Number is a plain int now.
+                if (ulong.TryParse(steamId, out ulong steamIdUlong))
                 {
-                    var player = playerManager.GetPlayers(false)?.FirstOrDefault(p => RosterSnapshot.GetSteamId(p) == steamIdUlong);
-                    if (player != null && player.Number != null)
+                    var player = PoncePuck.Compat.Game.Players.FirstOrDefault(p => RosterSnapshot.GetSteamId(p) == steamIdUlong);
+                    if (player != null)
                     {
-                        playerNum = player.Number.Value.ToString();
+                        playerNum = player.Number.ToString();
                     }
                 }
                 
@@ -576,18 +569,14 @@ namespace PoncePuck.LocalMute
         {
             try
             {
-                // BEST: the server's own advertised name. ServerManager holds it in a
-                // NetworkVariable<Server>, so it's synced to every client and is available even
-                // before the scoreboard has been opened and styled.
+                // BEST: the server's own advertised name. B1572 mirrors the synced Server struct
+                // into GlobalStateManager.Server, so it is available on every client even before
+                // the scoreboard has been opened and styled.
                 try
                 {
-                    var sm = NetworkBehaviourSingleton<ServerManager>.Instance;
-                    if (sm != null && sm.Server != null)
-                    {
-                        string advertised = sm.Server.Value.Name.ToString();
-                        if (!string.IsNullOrWhiteSpace(advertised))
-                            return advertised.Trim();
-                    }
+                    string advertised = PoncePuck.Compat.Game.ServerName;
+                    if (!string.IsNullOrWhiteSpace(advertised))
+                        return advertised.Trim();
                 }
                 catch { }
 
@@ -691,11 +680,6 @@ namespace PoncePuck.LocalMute
         private static DateTime _lastPingSoundTime = DateTime.MinValue;
         private const double PING_SOUND_COOLDOWN = 1.0; // 1 second cooldown between sounds
         
-        // Message deduplication - cache of recent message hashes to prevent duplicate pings
-        private static HashSet<int> _recentMessageHashes = new HashSet<int>();
-        private static Queue<int> _messageHashQueue = new Queue<int>();
-        private const int MAX_CACHED_MESSAGES = 10; // Keep track of last 10 messages
-        
 
         // ------------------------------- Patches -------------------------------
         public static void Patch_Chat_Receive(Harmony h)
@@ -743,71 +727,63 @@ namespace PoncePuck.LocalMute
 
         public static void Patch_Chat_AddMessage(Harmony h)
         {
+            // B1572 split the old UIChat.AddChatMessage(ChatMessage, Units, bool) in two:
+            //   * ChatManager.AddChatMessage(ChatMessage) - the single entry point that puts a message
+            //     in ChatRegistry (network, system and local messages all go through it), and
+            //   * UIChat.UpdateChatMessageRow(ChatMessage, UIChatMessage) - which (re)writes a row's
+            //     label text on EVERY chat render, not just when the row is created.
+            // So the mute filter moves to the first and the text decoration to the second.
             try
             {
-                var tUI = typeof(UIChat);
-                Debug.Log($"[LocalMute] Looking for UIChat.AddChatMessage...");
-                // B310: AddChatMessage(ChatMessage, Units, bool)
-                var m = AccessTools.Method(tUI, "AddChatMessage", new[] { typeof(ChatMessage), typeof(Units), typeof(bool) });
-                if (m == null)
+                var add = AccessTools.Method(typeof(ChatManager), "AddChatMessage", new[] { typeof(ChatMessage) });
+                if (add == null)
+                    Debug.LogError("[LocalMute] Could not find ChatManager.AddChatMessage(ChatMessage)");
+                else
                 {
-                    Debug.LogError("[LocalMute] Could not find UIChat.AddChatMessage(ChatMessage, Units, bool)");
-                    
-                    // Try to find it without parameter matching
-                    var allMethods = AccessTools.GetDeclaredMethods(tUI);
-                    Debug.Log($"[LocalMute] All UIChat methods:");
-                    foreach (var method in allMethods)
-                    {
-                        if (method.Name.Contains("Chat") || method.Name.Contains("Message"))
-                        {
-                            var parms = string.Join(", ", method.GetParameters().Select(p => p.ParameterType.Name));
-                            Debug.Log($"[LocalMute]   {method.Name}({parms})");
-                        }
-                    }
+                    // Last-line text-mute enforcement (suppresses muted/blocked senders even when the
+                    // RPC-level prefix doesn't catch the message, e.g. server mods that relay chat
+                    // without the sender's SteamID).
+                    h.Patch(add, prefix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Chat_AddMessage_Prefix)));
+                    Debug.Log("[LocalMute] Patched ChatManager.AddChatMessage (mute filter)");
+                }
+            }
+            catch (Exception e) { Debug.LogError("[LocalMute] Patch_Chat_AddMessage (filter) failed: " + e); }
+
+            try
+            {
+                var update = AccessTools.Method(typeof(UIChat), "UpdateChatMessageRow", new[] { typeof(ChatMessage), typeof(UIChatMessage) });
+                if (update == null)
+                {
+                    Debug.LogError("[LocalMute] Could not find UIChat.UpdateChatMessageRow(ChatMessage, UIChatMessage)");
                     return;
                 }
-                
-                Debug.Log($"[LocalMute] Found AddChatMessage, applying patches...");
-                // Prefix: last-line text-mute enforcement at the UI level (suppresses muted/blocked
-                // senders even when the ChatManager RPC-level prefix doesn't catch the message,
-                // e.g. server mods that relay chat without the sender's SteamID).
-                //
-                // Postfix priority MUST stay above Normal. UnifiedTagMod postfixes this same method
-                // to drive its animated [[G|..]] tags, and it does so by capturing the label's text
-                // once and then rewriting that label every frame from the captured prefix/suffix.
-                // If it captures BEFORE we've replaced the :shortcodes: with images, it restores the
-                // literal shortcode text next to our image forever after. Its own [HarmonyPriority(-1)]
-                // is read by Harmony as "unspecified" and normalised to Normal, so without this the
-                // running order comes down to mod load order and the bug appears for some users only.
-                var postfix = new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Chat_AddMessage_Postfix))
+
+                // Postfix priority MUST stay above Normal. UnifiedTagMod drives its animated [[G|..]]
+                // tags by capturing the label's text and rewriting that label every frame from the
+                // captured prefix/suffix. If it captures BEFORE we've replaced the :shortcodes: with
+                // images, it restores the literal shortcode text next to our image forever after.
+                var postfix = new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Chat_UpdateRow_Postfix))
                 {
                     priority = Priority.First
                 };
-                h.Patch(m,
-                    prefix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Chat_AddMessage_Prefix)),
-                    postfix: postfix);
-                Debug.Log("[LocalMute] Successfully patched UIChat.AddChatMessage (mute filter + @mention highlighting)");
+                h.Patch(update, postfix: postfix);
+                Debug.Log("[LocalMute] Patched UIChat.UpdateChatMessageRow (@mention highlighting, markdown, emoji)");
             }
-            catch (Exception e) { Debug.LogError("[LocalMute] Patch_Chat_AddMessage failed: " + e); }
+            catch (Exception e) { Debug.LogError("[LocalMute] Patch_Chat_AddMessage (rows) failed: " + e); }
         }
 
         public static void Patch_Scoreboard_UI(Harmony h)
         {
             try
             {
-                var t = typeof(UIScoreboard);
-                // B310: AddPlayer(Player) calls StylePlayer(Player). Both add new rows and refresh existing
-                // rows route through StylePlayer, so postfixing StylePlayer is the single point for restyling.
-                var add = AccessTools.Method(t, "AddPlayer", new[] { typeof(Player) });
-                var style = AccessTools.Method(t, "StylePlayer", new[] { typeof(Player) });
-                if (add != null) h.Patch(add, postfix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Scoreboard_AddPlayer_Postfix)));
-                if (style != null) h.Patch(style, postfix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Scoreboard_UpdatePlayer_Postfix)));
-
-                // B310: Hide() is virtual on UIView; UIScoreboard inherits it. Patch the inherited method
-                // and filter by __instance type so we only react to scoreboard hides.
-                var hide = AccessTools.Method(typeof(UIView), "Hide");
-                if (hide != null)
-                    h.Patch(hide, postfix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Scoreboard_Hide_Postfix)));
+                // B1572: the scoreboard is a data-bound table. UIScoreboard.Render() reconciles one
+                // row per player and rewrites every cell (name text, classes) each time it runs, so
+                // a postfix on Render is the single point for (re)applying our row styling and click
+                // hooks. Menus are closed from LocalMuteRunner.Update once the scoreboard is hidden.
+                var render = AccessTools.Method(typeof(UIScoreboard), "Render");
+                if (render == null) { Debug.LogError("[LocalMute] Could not find UIScoreboard.Render"); return; }
+                h.Patch(render, postfix: new HarmonyMethod(typeof(LocalMuteClientMod), nameof(Scoreboard_Render_Postfix)));
+                Debug.Log("[LocalMute] Patched UIScoreboard.Render");
             }
             catch (Exception e) { Debug.LogError("[LocalMute] Patch_Scoreboard_UI failed: " + e); }
         }
@@ -844,13 +820,13 @@ namespace PoncePuck.LocalMute
         }
 
         
-        // Prefix patch for UIChat.AddChatMessage - last line of defence for text mutes.
-        // Returning false skips the original, so the message never gets a chat row.
+        // Prefix patch for ChatManager.AddChatMessage - last line of defence for text mutes.
+        // Returning false skips the original, so the message never reaches ChatRegistry / a chat row.
         public static bool Chat_AddMessage_Prefix(ChatMessage chatMessage)
         {
             try
             {
-                if (chatMessage.IsSystem) return true;
+                if (chatMessage == null || chatMessage.IsSystem) return true;
 
                 // Primary: suppress by SteamID (normal player messages carry the sender's id).
                 if (chatMessage.SteamID.HasValue)
@@ -865,7 +841,7 @@ namespace PoncePuck.LocalMute
 
                 // Fallback: suppress by username for messages relayed without a SteamID
                 // (some server mods rebroadcast player chat themselves).
-                string uname = chatMessage.Username.ToString();
+                string uname = chatMessage.Username.HasValue ? chatMessage.Username.Value.ToString() : null;
                 if (!string.IsNullOrEmpty(uname) && LocalMuteStore.IsNameBlocked(uname))
                 {
                     Debug.Log($"[LocalMute] Suppressed chat row from blocked name '{uname}'");
@@ -876,40 +852,60 @@ namespace PoncePuck.LocalMute
             return true;
         }
 
-        // Postfix patch for UIChat.AddChatMessage - processes @mentions, kaomoji, and enables rich text
-        // B310: AddChatMessage(ChatMessage, Units, bool)
-        public static void Chat_AddMessage_Postfix(UIChat __instance, ChatMessage chatMessage)
+        // What we last did to a chat row. UIChat.UpdateChatMessageRow resets label.text to the raw
+        // "prefix + content" on every chat render, so the decoration has to be re-applied each time;
+        // the cache makes that a string compare instead of re-running markdown / mentions / emoji.
+        private sealed class ChatRowState
+        {
+            public string Raw;       // label text exactly as the game wrote it
+            public string Final;     // label text after our processing (first text run if emoji-wrapped)
+            public bool RichText;    // rich-text toggle the row was processed with
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIChatMessage, ChatRowState> _chatRowStates =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<UIChatMessage, ChatRowState>();
+
+        // Messages whose @mention has already pinged / been recorded. Rows are rebuilt whenever the
+        // chat view re-initialises, and that must not replay the ping for old messages.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, object> _mentionHandled =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, object>();
+
+        // Postfix patch for UIChat.UpdateChatMessageRow - processes @mentions, markdown, kaomoji,
+        // custom emoji and (when the toggle allows it) un-escapes player rich text.
+        public static void Chat_UpdateRow_Postfix(UIChat __instance, ChatMessage chatMessage, UIChatMessage uiChatMessage)
         {
             try
             {
-                string message = chatMessage.Content.ToString();
-                // B310 exposes the logical chat row container as "messages".
-                // Fall back to the ScrollView content container if needed.
-                var messagesRoot = AccessTools.Field(typeof(UIChat), "messages")?.GetValue(__instance) as UnityEngine.UIElements.VisualElement;
-                if (messagesRoot == null)
-                {
-                    var chatScrollView = AccessTools.Field(typeof(UIChat), "scrollView")?.GetValue(__instance) as UnityEngine.UIElements.ScrollView;
-                    messagesRoot = chatScrollView?.contentContainer;
-                }
+                var rowRoot = uiChatMessage != null ? uiChatMessage.VisualElement : null;
+                if (rowRoot == null || chatMessage == null) return;
 
-                if (messagesRoot == null || messagesRoot.childCount == 0)
-                    return;
+                // The game's own label: the first Label in the row. It stays the first Label even
+                // after we re-home it inside the emoji wrapper, so this matches what the game itself
+                // resolves with VisualElement.Query<Label>().
+                var label = rowRoot.Q<UnityEngine.UIElements.Label>();
+                if (label == null) return;
 
-                UnityEngine.UIElements.Label lastLabel = null;
-                for (int index = messagesRoot.childCount - 1; index >= 0 && lastLabel == null; index--)
-                {
-                    var child = messagesRoot[index];
-                    lastLabel = child as UnityEngine.UIElements.Label ?? child?.Q<UnityEngine.UIElements.Label>();
-                }
-                if (lastLabel == null)
-                    return;
-
-                string originalText = lastLabel.text;
+                string originalText = label.text ?? string.Empty;
 
                 // Respect the rich text toggle: only strip <noparse> and unlock rich text when enabled.
-                // The game wraps player names/content in <noparse> specifically to prevent user-typed
-                // HTML from rendering - if the toggle is OFF we leave noparse in place.
+                // The game escapes every '<' a player typed as <noparse><</noparse> specifically to
+                // stop user-typed tags from rendering - if the toggle is OFF we leave that in place.
                 bool richTextOn = IsRichTextEnabled();
+
+                ChatRowState state;
+                if (_chatRowStates.TryGetValue(uiChatMessage, out state) &&
+                    state.RichText == richTextOn && string.Equals(state.Raw, originalText, StringComparison.Ordinal))
+                {
+                    // Same text as last time: the game just re-rendered the row. Put our version back.
+                    if (!string.Equals(label.text, state.Final, StringComparison.Ordinal))
+                        label.text = state.Final;
+                    if (richTextOn) label.enableRichText = true;
+                    return;
+                }
+
+                // New row, or its text changed (identity settings, rich-text toggle): start from a
+                // clean row in case an earlier pass wrapped the label for inline emoji.
+                CustomEmojiPack.UnwrapInlineEmojis(label);
 
                 string workingText = richTextOn
                     ? originalText.Replace("<noparse>", "").Replace("</noparse>", "")
@@ -925,71 +921,17 @@ namespace PoncePuck.LocalMute
                 processedText = ApplyOutsideTagMarkers(processedText, KaomojiSystem.ProcessKaomoji);
                 
                 // Then process @mentions if the message contains @
-                bool wasMentioned = false;
                 if (processedText.Contains("@"))
                 {
                     var result = ProcessMentions(processedText);
                     processedText = result.Item1;
-                    wasMentioned = result.Item2;
+                    bool wasMentioned = result.Item2;
                     
-                    // If we were mentioned, track the sender for /r command and play ping sound
                     if (wasMentioned)
                     {
-                        string senderName = ExtractSenderName(processedText);
-                        if (!string.IsNullOrEmpty(senderName))
-                        {
-                            _lastMentioner = senderName;
-                            _lastMentionMessage = processedText;
-                            _lastMentionTime = DateTime.Now;
-                            Debug.Log($"[LocalMute] Mentioned by: {senderName}");
-                        }
-                        
-                        // Create a unique key based on sender and time (rounded to nearest 100ms)
-                        // This detects when the SAME message is processed multiple times (Prefix + Postfix)
-                        // but allows different messages from same sender to play sound
-                        long timeTicks = DateTime.Now.Ticks / 1000000; // Round to nearest 100ms
-                        string messageKey = $"{senderName}_{timeTicks}";
-                        int messageHash = messageKey.GetHashCode();
-                        
-                        // Only play sound if we haven't seen this exact message recently
-                        if (!_recentMessageHashes.Contains(messageHash))
-                        {
-                            // Add to cache
-                            _recentMessageHashes.Add(messageHash);
-                            _messageHashQueue.Enqueue(messageHash);
-                            
-                            // Remove old hashes if cache is full
-                            if (_messageHashQueue.Count > MAX_CACHED_MESSAGES)
-                            {
-                                int oldHash = _messageHashQueue.Dequeue();
-                                _recentMessageHashes.Remove(oldHash);
-                            }
-                            
-                            // Play ping sound with cooldown to prevent spam
-                            try
-                            {
-                                DateTime now = DateTime.Now;
-                                if ((now - _lastPingSoundTime).TotalSeconds >= PING_SOUND_COOLDOWN)
-                                {
-                                    PoncePuck.Keybinds.PingSoundRuntime.TryPlay();
-                                    _lastPingSoundTime = now;
-                                    Debug.Log($"[LocalMute] Played ping sound (cooldown: {PING_SOUND_COOLDOWN}s)");
-                                }
-                                else
-                                {
-                                    Debug.Log($"[LocalMute] Ping sound on cooldown ({(now - _lastPingSoundTime).TotalSeconds:F1}s ago)");
-                                }
-                            }
-                            catch (Exception e)
-                            {
-                                Debug.LogError($"[LocalMute] Failed to play ping sound: {e}");
-                            }
-                        }
-                        else
-                        {
-                            Debug.Log($"[LocalMute] Duplicate message detected, skipping ping sound");
-                        }
-                        
+                        // Track the sender for /r and play the ping - once per message.
+                        NotifyMentionOnce(chatMessage, processedText);
+
                         // Mention highlight only visible when rich text is on.
                         if (richTextOn)
                             processedText = $"<mark=#FFFF0019>{processedText}</mark>";
@@ -999,34 +941,95 @@ namespace PoncePuck.LocalMute
                 // Write processed text back; only enable rich text when the toggle permits it.
                 if (processedText != originalText)
                 {
-                    lastLabel.text = processedText;
+                    label.text = processedText;
                     if (richTextOn)
-                        lastLabel.enableRichText = true;
+                        label.enableRichText = true;
                 }
 
                 // Apply external custom emojis (images/GIFs) after text processing. Image/child
                 // insertion doesn't depend on TMP rich text, so render them even when the chat
                 // rich-text toggle is OFF - otherwise :catjam:/:tableflip: show as raw text.
                 // Pass the UIChat instance so the wrapper swap can re-drive the row's
-                // height/scroll (b1117+ pins those off the now-hidden label's geometry).
-                CustomEmojiPack.TryApplyInlineEmojis(lastLabel, processedText, __instance);
+                // height/scroll (the game pins those off the label's geometry).
+                CustomEmojiPack.TryApplyInlineEmojis(label, processedText, __instance);
+
+                _chatRowStates.Remove(uiChatMessage);
+                _chatRowStates.Add(uiChatMessage, new ChatRowState
+                {
+                    Raw = originalText,
+                    Final = label.text ?? string.Empty,
+                    RichText = richTextOn
+                });
             }
             catch (Exception e)
             {
-                Debug.LogError($"[LocalMute] Chat_AddMessage_Postfix error: {e}");
+                Debug.LogError($"[LocalMute] Chat_UpdateRow_Postfix error: {e}");
+            }
+        }
+
+        // Record who mentioned us (for /r) and play the ping sound, at most once per chat message.
+        private static void NotifyMentionOnce(ChatMessage chatMessage, string processedText)
+        {
+            object seen;
+            if (_mentionHandled.TryGetValue(chatMessage, out seen)) return;
+            _mentionHandled.Add(chatMessage, new object());
+
+            // B1572: the message carries the sender's name; only fall back to parsing the row text
+            // for relayed / system lines that have none.
+            string senderName = null;
+            try
+            {
+                if (!chatMessage.IsSystem && chatMessage.Username.HasValue)
+                    senderName = chatMessage.Username.Value.ToString();
+            }
+            catch { }
+            if (string.IsNullOrEmpty(senderName))
+                senderName = ExtractSenderName(processedText);
+
+            if (!string.IsNullOrEmpty(senderName))
+            {
+                _lastMentioner = senderName;
+                _lastMentionMessage = processedText;
+                _lastMentionTime = DateTime.Now;
+                Debug.Log($"[LocalMute] Mentioned by: {senderName}");
+            }
+
+            // Play ping sound with cooldown to prevent spam
+            try
+            {
+                DateTime now = DateTime.Now;
+                if ((now - _lastPingSoundTime).TotalSeconds >= PING_SOUND_COOLDOWN)
+                {
+                    PoncePuck.Keybinds.PingSoundRuntime.TryPlay();
+                    _lastPingSoundTime = now;
+                    Debug.Log($"[LocalMute] Played ping sound (cooldown: {PING_SOUND_COOLDOWN}s)");
+                }
+                else
+                {
+                    Debug.Log($"[LocalMute] Ping sound on cooldown ({(now - _lastPingSoundTime).TotalSeconds:F1}s ago)");
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[LocalMute] Failed to play ping sound: {e}");
             }
         }
         
+        private static FieldInfo _richTextCmdField;
+
         private static bool IsRichTextEnabled()
         {
             try
             {
-                var runner = UnityEngine.Object.FindFirstObjectByType<PoncePuck.Keybinds.KeybindRunner>();
+                // Static instance, not FindFirstObjectByType: this runs for every chat row on every
+                // chat render now that the game re-renders rows.
+                var runner = PoncePuck.Keybinds.KeybindRunner.Instance;
                 if (runner == null) return true;
-                var cmdField = typeof(PoncePuck.Keybinds.KeybindRunner).GetField("_cmd",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                if (cmdField == null) return true;
-                var cmd = cmdField.GetValue(runner) as PoncePuck.Keybinds.CommandKeybindConfig;
+                if (_richTextCmdField == null)
+                    _richTextCmdField = typeof(PoncePuck.Keybinds.KeybindRunner).GetField("_cmd",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                if (_richTextCmdField == null) return true;
+                var cmd = _richTextCmdField.GetValue(runner) as PoncePuck.Keybinds.CommandKeybindConfig;
                 return cmd == null || cmd.enableChatRichText;
             }
             catch { return true; }
@@ -1102,7 +1105,7 @@ namespace PoncePuck.LocalMute
                 // Track voice activity for indicators
                 if (player != null && steam != 0)
                 {
-                    string playerName = player.Username.Value.ToString();
+                    string playerName = PoncePuck.Compat.Game.Username(player);
                     PlayerTypingDetector.UpdateVoiceActivity(steam, playerName);
                 }
                 
@@ -1149,10 +1152,9 @@ namespace PoncePuck.LocalMute
         // B310: AddChatMessage helper - uses ChatManager to display local messages
         private static void AddLocalChatMessage(ChatManager chatMgr, string text)
         {
-            var msg = new ChatMessage();
-            msg.Content = new Unity.Collections.FixedString512Bytes(text);
-            msg.IsSystem = true;
-            chatMgr.AddChatMessage(msg);
+            // CreateSystem stamps the message time; an unstamped row counts as already
+            // expired and would be faded out the moment it appears.
+            chatMgr.AddChatMessage(ChatMessage.CreateSystem(text));
         }
 
         // B310: ChatManager.Client_SendChatMessage(string content, bool isQuickChat, bool isTeamChat)
@@ -1300,31 +1302,20 @@ namespace PoncePuck.LocalMute
         }
 
         // ------------------------------- Scoreboard hooks -------------------------------
-        public static void Scoreboard_AddPlayer_Postfix(UIScoreboard __instance, Player player)
+        // Postfix on UIScoreboard.Render(): the game has just reconciled one row per player and
+        // rewritten every cell, so re-apply our per-row hooks and name styling.
+        public static void Scoreboard_Render_Postfix(UIScoreboard __instance)
         {
-            try 
-            { 
-                var playerName = player?.Username.Value.ToString() ?? "null";
-                Debug.Log($"[LocalMute] AddPlayer called for: {playerName}");
-                Scoreboard_UpdatePlayerUI(__instance, player); 
-            } 
-            catch (Exception e) { Debug.LogError("[LocalMute] AddPlayer postfix error: " + e); }
-        }
-
-        public static void Scoreboard_UpdatePlayer_Postfix(UIScoreboard __instance, Player player)
-        {
-            try 
-            { 
-                // Removed debug log to reduce spam
-                Scoreboard_UpdatePlayerUI(__instance, player); 
-            } 
-            catch (Exception e) { Debug.LogError("[LocalMute] UpdatePlayer postfix error: " + e); }
-        }
-
-        // Patched onto UIView.Hide(); fires for every UIView. Only react when the scoreboard hides.
-        public static void Scoreboard_Hide_Postfix(UIView __instance)
-        {
-            if (__instance is UIScoreboard) ScoreboardUtil.CloseAllMenus();
+            try
+            {
+                var players = PoncePuck.Compat.Game.Players;
+                for (int i = 0; i < players.Count; i++)
+                {
+                    try { Scoreboard_UpdatePlayerUI(__instance, players[i]); }
+                    catch (Exception e) { Debug.LogError("[LocalMute] Scoreboard row update error: " + e); }
+                }
+            }
+            catch (Exception e) { Debug.LogError("[LocalMute] Scoreboard_Render_Postfix error: " + e); }
         }
 
         internal static void Scoreboard_UpdatePlayerUI(UIScoreboard ui, Player player)
@@ -1335,20 +1326,19 @@ namespace PoncePuck.LocalMute
             if (row == null) return;
             
             // Track recent players silently (update config only, no UI refresh)
-            if (sid != 0 && player.Username != null)
+            if (sid != 0)
             {
-                var playerName = player.Username.Value.ToString();
+                var playerName = PoncePuck.Compat.Game.Username(player);
                 if (!string.IsNullOrEmpty(playerName))
                 {
                     // Track player in config (no UI refresh - user clicks Update button to see changes)
                     LocalMuteStore.TrackRecentPlayer(sid.ToString(), playerName, $"https://steamcommunity.com/profiles/{sid}");
                 }
             }
-            ScoreboardUtil.EnsureVisibilityCloseHook(ui);
             // LEFT click opens menu (and prevents default profile-open on left click)
-            ScoreboardUtil.BindLeftClickOpensMenu(ui, row);
+            ScoreboardUtil.BindLeftClickOpensMenu(ui, row, player);
             // RIGHT click opens admin menu (if enabled)
-            ScoreboardUtil.BindRightClickOpensAdminMenu(ui, row);
+            ScoreboardUtil.BindRightClickOpensAdminMenu(ui, row, player);
 
             // Name-only strike while muted and underline while saved
             bool isMuted = LocalMuteStore.IsTextMuted(sid) || LocalMuteStore.IsVoiceMuted(sid);
@@ -1512,7 +1502,7 @@ namespace PoncePuck.LocalMute
             try
             {
                 // Get local player using PlayerManager
-                var localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                var localPlayer = PoncePuck.Compat.Game.LocalPlayer;
                 if (localPlayer == null)
                 {
                     try
@@ -1539,7 +1529,7 @@ namespace PoncePuck.LocalMute
                 }
                 else
                 {
-                    localUsername = StripRichText(localPlayer.Username?.Value.ToString() ?? "").ToLower();
+                    localUsername = StripRichText(PoncePuck.Compat.Game.Username(localPlayer)).ToLower();
                 }
                 
                 PlayerTeam playerTeam = localPlayer.Team; // B310: Team is now a direct PlayerTeam property
@@ -1798,21 +1788,19 @@ namespace PoncePuck.LocalMute
             var snap = new RosterSnapshot();
             try
             {
-                var nm = NetworkManager.Singleton;
-                if (nm != null)
+                // B1572: PlayerRegistry lists every player on both host and clients (the old
+                // ConnectedClientsList walk only saw the full roster on the host).
+                foreach (var p in PoncePuck.Compat.Game.Players)
                 {
-                    foreach (var cc in nm.ConnectedClientsList)
+                    if (!p) continue;
+                    string uname = PoncePuck.Compat.Game.Username(p);
+                    snap.Players.Add(new PlayerInfo
                     {
-                        var p = cc.PlayerObject ? cc.PlayerObject.GetComponent<Player>() : null;
-                        if (!p) continue;
-                        snap.Players.Add(new PlayerInfo
-                        {
-                            SteamId = GetSteamId(p),
-                            Name = p.Username != null ? p.Username.Value.ToString() : "(?)",
-                            Number = (p.Number != null) ? p.Number.Value : 0,
-                            Team = p.Team // B310: Team is now a direct PlayerTeam property
-                        });
-                    }
+                        SteamId = GetSteamId(p),
+                        Name = string.IsNullOrEmpty(uname) ? "(?)" : uname,
+                        Number = p.Number,
+                        Team = p.Team
+                    });
                 }
             }
             catch (Exception e) { Debug.LogError("[LocalMute] Roster build error: " + e); }
@@ -1823,7 +1811,8 @@ namespace PoncePuck.LocalMute
         {
             try
             {
-                if (p?.SteamId != null && ulong.TryParse(p.SteamId.Value.ToString(), out var val)) return val;
+                // B1572: Player.SteamId is a plain string (empty until the server has synced it).
+                if (p != null && ulong.TryParse(p.SteamId, out var val)) return val;
             }
             catch { }
             return 0UL;
@@ -1949,7 +1938,7 @@ namespace PoncePuck.LocalMute
             if (_cachedUIScoreboard == null || now >= _nextScoreboardCacheRefresh)
             {
                 _nextScoreboardCacheRefresh = now + SCOREBOARD_CACHE_INTERVAL;
-                _cachedUIScoreboard = UnityEngine.Object.FindFirstObjectByType<UIScoreboard>(UnityEngine.FindObjectsInactive.Include);
+                _cachedUIScoreboard = PoncePuck.Compat.Game.Scoreboard;
             }
             return _cachedUIScoreboard;
         }
@@ -1994,13 +1983,18 @@ namespace PoncePuck.LocalMute
             }
         }
         
+        private Action<ClientConnected> _onClientConnected;
+        private Action<ClientStopped> _onClientStopped;
+
         private void HookClientEvents()
         {
             try
             {
-                // EventManager is static in B310
-                EventManager.AddEventListener("Event_OnClientConnected", new Action<Dictionary<string, object>>(OnClientConnected));
-                EventManager.AddEventListener("Event_OnDisconnected", new Action<Dictionary<string, object>>(OnClientDisconnected));
+                // B1572: typed events. Keep the delegate instances so Unsubscribe can find them.
+                if (_onClientConnected == null) _onClientConnected = OnClientConnected;
+                if (_onClientStopped == null) _onClientStopped = OnClientDisconnected;
+                EventManager.Subscribe(_onClientConnected);
+                EventManager.Subscribe(_onClientStopped);
                 _clientEventsHooked = true;
             }
             catch { }
@@ -2011,15 +2005,14 @@ namespace PoncePuck.LocalMute
             if (!_clientEventsHooked) return;
             try
             {
-                // EventManager is static in B310
-                EventManager.RemoveEventListener("Event_OnClientConnected", new Action<Dictionary<string, object>>(OnClientConnected));
-                EventManager.RemoveEventListener("Event_OnDisconnected", new Action<Dictionary<string, object>>(OnClientDisconnected));
+                if (_onClientConnected != null) EventManager.Unsubscribe(_onClientConnected);
+                if (_onClientStopped != null) EventManager.Unsubscribe(_onClientStopped);
                 _clientEventsHooked = false;
             }
             catch { }
         }
         
-        private void OnClientConnected(Dictionary<string, object> message)
+        private void OnClientConnected(ClientConnected message)
         {
             if (!_wasInGame)
             {
@@ -2030,7 +2023,7 @@ namespace PoncePuck.LocalMute
             }
         }
         
-        private void OnClientDisconnected(Dictionary<string, object> message)
+        private void OnClientDisconnected(ClientStopped message)
         {
             if (_wasInGame)
             {
@@ -2154,7 +2147,9 @@ namespace PoncePuck.LocalMute
         private static float GetBaseVolume(UnityEngine.Component audioSrc)
         {
             if (audioSrc == null) return 1f;
-            int id = audioSrc.GetInstanceID();
+            // B1572 (Unity 6.x): Object.GetInstanceID() is obsolete-as-error. The hash code is a stable
+            // per-object identity for the lifetime of the AudioSource, which is all this cache needs.
+            int id = audioSrc.GetHashCode();
             if (BaseVolumes.TryGetValue(id, out var v) && v > 0f) return v;
 
             float current = 1f;
@@ -2414,7 +2409,7 @@ internal static class ChatWhisperUtil
         try
         {
             Debug.Log($"[LocalMute] Trying direct chat manipulation with text: '{text}'");
-            var chat = UnityEngine.Object.FindFirstObjectByType<UIChat>(UnityEngine.FindObjectsInactive.Include);
+            var chat = PoncePuck.Compat.Game.Chat;
             if (chat == null) 
             {
                 Debug.Log("[LocalMute] UIChat not found");
@@ -2422,33 +2417,15 @@ internal static class ChatWhisperUtil
             }
             Debug.Log("[LocalMute] UIChat found, attempting to set text...");
 
-            // open chat
-            foreach (var m in chat.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            // B1572: open the input the same way the chat key does (ChatInputRequested); that
+            // focuses the view and shows + clears the text field, which we then fill in.
+            if (!PoncePuck.Compat.Game.OpenChatInput(false))
             {
-                var n = m.Name.ToLowerInvariant();
-                if ((n.Contains("open") || n.Contains("show")) && m.GetParameters().Length == 0)
-                { try { m.Invoke(chat, null); } catch { } }
+                Debug.Log("[LocalMute] Chat input could not be opened (chat unavailable right now)");
+                return false;
             }
 
-            // try official setters first...
-            foreach (var m in chat.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-            {
-                var n = m.Name.ToLowerInvariant();
-                if ((n.Contains("set") || n.Contains("prefill")) && (n.Contains("input") || n.Contains("text")))
-                {
-                    var ps = m.GetParameters();
-                    if (ps.Length == 1 && ps[0].ParameterType == typeof(string))
-                    { m.Invoke(chat, new object[] { text }); return true; }
-                }
-            }
-            foreach (var p in chat.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                if (p.CanWrite && p.PropertyType == typeof(string) && p.Name.ToLowerInvariant().Contains("input"))
-                { p.SetValue(chat, text, null); return true; }
-
-            // ---- Fallback: write directly to the TextField ----
-            var doc = chat.GetComponent<UIDocument>();
-            var root = doc ? doc.rootVisualElement : null;
-            var tf = root?.Q<UnityEngine.UIElements.TextField>() ?? root?.Query<UnityEngine.UIElements.TextField>().First();
+            var tf = PoncePuck.Compat.Game.ChatTextField;
             if (tf != null)
             {
                 void Apply()
@@ -2634,10 +2611,10 @@ internal static class ScoreboardUtil
         // Try to get the font from the game's PanelSettings (matches base game font exactly)
         try
         {
-            var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            if (uiManager != null && uiManager.PanelSettings != null)
+            var panelSettings = PoncePuck.Compat.Game.PanelSettings;
+            if (panelSettings != null)
             {
-                var textSettings = uiManager.PanelSettings.textSettings;
+                var textSettings = panelSettings.textSettings;
                 if (textSettings != null && textSettings.defaultFontAsset != null)
                 {
                     _uiTextFont = textSettings.defaultFontAsset.sourceFontFile;
@@ -2705,28 +2682,16 @@ internal static class ScoreboardUtil
     {
         try
         {
-            var scoreboard = UnityEngine.Object.FindFirstObjectByType<UIScoreboard>(UnityEngine.FindObjectsInactive.Include);
+            var scoreboard = PoncePuck.Compat.Game.Scoreboard;
             if (scoreboard != null)
             {
-                // UIScoreboard caches the label it fills from Server.Name in a private "nameLabel"
-                // field, so read that directly. The old code looked for a "ServerContainer" element,
-                // which does not exist anywhere in the scoreboard tree - the label actually lives at
-                // ScoreboardView > Scoreboard > Header > NameLabel. That query could never match, so
-                // this always returned empty and callers fell through to the raw IP address.
-                var cached = AccessTools.Field(typeof(UIScoreboard), "nameLabel")?.GetValue(scoreboard) as Label;
-                if (cached != null && !string.IsNullOrEmpty(cached.text))
-                    return StripRichTextTags(cached.text);
-
-                // GetComponentInParent, not GetComponent: the UIDocument sits above the view.
-                var doc = scoreboard.GetComponentInParent<UIDocument>();
-                var root = doc != null ? doc.rootVisualElement : null;
-                if (root != null)
-                {
-                    var header = root.Q<VisualElement>("Header");
-                    var nameLabel = (header ?? root).Q<Label>("NameLabel");
-                    if (nameLabel != null && !string.IsNullOrEmpty(nameLabel.text))
-                        return StripRichTextTags(nameLabel.text);
-                }
+                // B1572: the scoreboard is a UI.Window whose Title is filled from Server.Name by
+                // UIScoreboard.StyleServer (or the literal "SERVER" when the player has turned on
+                // "hide server identity" - that is not a name, so treat it as unknown).
+                var window = AccessTools.Field(typeof(UIScoreboard), "scoreboard")?.GetValue(scoreboard) as global::UI.Window;
+                string title = window != null ? window.Title : null;
+                if (!string.IsNullOrEmpty(title) && !(SettingsManager.HideServerIdentity && title == "SERVER"))
+                    return StripRichTextTags(title);
             }
         }
         catch (Exception e) 
@@ -2777,68 +2742,37 @@ internal static class ScoreboardUtil
 
     public static VisualElement GetPlayerRow(UIScoreboard ui, Player player)
     {
-        try
-        {
-            var f = AccessTools.Field(typeof(UIScoreboard), "playerVisualElementMap");
-            if (f != null)
-            {
-                var dict = f.GetValue(ui) as System.Collections.IDictionary;
-                if (dict != null && dict.Contains(player)) return dict[player] as VisualElement;
-            }
-        }
-        catch (Exception e) { Debug.LogError("[LocalMute] GetPlayerRow failed: " + e); }
-        return null;
+        // B1572: rows live in UIScoreboard.playerRows (TableRows<Player>), keyed by Player.
+        return PoncePuck.Compat.Game.ScoreboardRow(ui, player);
     }
 
     private static VisualElement GetScoreboardRoot(UIScoreboard ui)
     {
-        if (ui == null) return null;
-        try
-        {
-            var fields = typeof(UIScoreboard).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(f => typeof(VisualElement).IsAssignableFrom(f.FieldType)).ToArray();
-            var preferred = fields.FirstOrDefault(f => f.Name.ToLowerInvariant().Contains("root")) ?? fields.FirstOrDefault();
-            var ve = preferred != null ? (preferred.GetValue(ui) as VisualElement) : null;
-            if (ve != null) return ve;
-
-            var doc = ui.GetComponent<UIDocument>();
-            if (doc != null) return doc.rootVisualElement;
-        }
-        catch { }
-        return null;
+        // B1572: every view exposes the element UIManager attached it to.
+        try { return ui != null ? ui.View : null; }
+        catch { return null; }
     }
 
     public static bool IsScoreboardVisible(UIScoreboard ui)
     {
-        if (ui == null || !ui.isActiveAndEnabled || !ui.gameObject.activeInHierarchy)
-            return false;
-
-        var root = GetScoreboardRoot(ui);
-        if (root == null || root.panel == null)
-            return false;
-
-        var rs = root.resolvedStyle;
-        if (rs.display == DisplayStyle.None || rs.visibility == Visibility.Hidden)
-            return false;
-
-        var wb = root.worldBound;
-        return wb.width > 2f && wb.height > 2f;
+        // B1572: UIManager tracks view visibility itself (scoreboard = Playing phase + key held).
+        try { return ui != null && ui.IsInitialized && ui.IsVisible; }
+        catch { return false; }
     }
 
     private static VisualElement GetTopLevelRoot()
     {
-        try
-        {
-            var uiMgr = UnityEngine.Object.FindFirstObjectByType<UIManager>(UnityEngine.FindObjectsInactive.Include);
-            var doc = uiMgr != null ? uiMgr.UIDocument : UnityEngine.Object.FindFirstObjectByType<UIDocument>(UnityEngine.FindObjectsInactive.Include);
-            return doc != null ? doc.rootVisualElement : null;
-        }
+        try { return PoncePuck.Compat.Game.Root; }
         catch { return null; }
     }
 
     private static VisualElement ResolveAttachRoot(UIScoreboard ui, VisualElement row = null)
     {
-        // Prefer panel visualTree so overlay coordinates are stable even if scoreboard root changes.
+        // Attach overlays to the game's UI root (the element every view hangs off), so overlay
+        // coordinates are stable even if the scoreboard view itself is rebuilt.
+        var top = GetTopLevelRoot();
+        if (top != null && top.panel != null) return top;
+
         var sbRoot = GetScoreboardRoot(ui);
         if (sbRoot != null && sbRoot.panel != null && sbRoot.panel.visualTree != null)
             return sbRoot.panel.visualTree;
@@ -2846,13 +2780,37 @@ internal static class ScoreboardUtil
         if (row != null && row.panel != null && row.panel.visualTree != null)
             return row.panel.visualTree;
 
-        return sbRoot ?? GetTopLevelRoot() ?? row;
+        return sbRoot ?? top ?? row;
+    }
+
+    // A scoreboard row is created for one Player and reused for that player until they leave
+    // (TableRows is keyed by Player), so the row -> player link can be recorded once.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<VisualElement, Player> _rowPlayers =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<VisualElement, Player>();
+
+    private static void RememberRowPlayer(VisualElement row, Player player)
+    {
+        if (row == null || !player) return;
+        Player existing;
+        if (_rowPlayers.TryGetValue(row, out existing))
+        {
+            if (ReferenceEquals(existing, player)) return;
+            _rowPlayers.Remove(row);
+        }
+        _rowPlayers.Add(row, player);
+    }
+
+    private static Player GetRowPlayer(VisualElement row)
+    {
+        Player p;
+        return row != null && _rowPlayers.TryGetValue(row, out p) && p ? p : null;
     }
 
     // LEFT click opens menu; swallow default left-click that would open profile
-    public static void BindLeftClickOpensMenu(UIScoreboard ui, VisualElement row)
+    public static void BindLeftClickOpensMenu(UIScoreboard ui, VisualElement row, Player rowPlayer)
     {
         if (row == null) return;
+        RememberRowPlayer(row, rowPlayer);
         if (row.ClassListContains("LM_LeftClickBound")) return;
 
         void Swallow(VisualElement ve)
@@ -2876,23 +2834,9 @@ internal static class ScoreboardUtil
 
             try
             {
-                var f = AccessTools.Field(typeof(UIScoreboard), "playerVisualElementMap");
-                if (f != null)
-                {
-                    var dict = f.GetValue(ui) as System.Collections.IDictionary;
-                    if (dict != null)
-                    {
-                        foreach (System.Collections.DictionaryEntry kv in dict)
-                        {
-                            if (ReferenceEquals(kv.Value, row))
-                            {
-                                var player = kv.Key as Player;
-                                LocalMuteClientMod.OpenMenuFor(ui, row, player);
-                                break;
-                            }
-                        }
-                    }
-                }
+                var player = GetRowPlayer(row);
+                if (player != null)
+                    LocalMuteClientMod.OpenMenuFor(ui, row, player);
             }
             catch (Exception e) { Debug.LogError("[LocalMute] OpenMenuFor row failed: " + e); }
 
@@ -2902,49 +2846,39 @@ internal static class ScoreboardUtil
         row.AddToClassList("LM_LeftClickBound");
     }
 
-    public static void BindRightClickOpensAdminMenu(UIScoreboard ui, VisualElement row)
+    public static void BindRightClickOpensAdminMenu(UIScoreboard ui, VisualElement row, Player rowPlayer)
     {
         if (row == null) return;
+        RememberRowPlayer(row, rowPlayer);
         if (row.ClassListContains("LM_RightClickBound")) return;
 
+        // B1572: the game itself opens a context menu (PROFILE / MUTE / VOTE KICK / KICK / BAN) on
+        // right-click, from a PointerUp handler on this same row. Register on the trickle-down
+        // phase so that, while admin mode is on, our admin menu replaces it instead of both
+        // opening; with admin mode off the event is left alone and the game's menu opens as usual.
         row.RegisterCallback<PointerUpEvent>((PointerUpEvent ev) =>
         {
             if (ev.button != (int)MouseButton.RightMouse) return;
 
             // Check if admin settings are enabled
             bool isAdminMode = LocalMuteStore.IsAdminModeEnabled();
-            Debug.Log($"[LocalMute] Right-click detected, admin mode enabled: {isAdminMode}");
-            
             if (!isAdminMode) return;
 
             try
             {
-                var f = AccessTools.Field(typeof(UIScoreboard), "playerVisualElementMap");
-                if (f != null)
+                var player = GetRowPlayer(row);
+                if (player != null)
                 {
-                    var dict = f.GetValue(ui) as System.Collections.IDictionary;
-                    if (dict != null)
-                    {
-                        bool found = false;
-                        foreach (System.Collections.DictionaryEntry kv in dict)
-                        {
-                            if (ReferenceEquals(kv.Value, row))
-                            {
-                                var player = kv.Key as Player;
-                                Debug.Log($"[LocalMute] Opening admin menu for player: {player?.Username?.Value}");
-                                LocalMuteClientMod.OpenAdminMenuFor(ui, row, player);
-                                found = true;
-                                break;
-                            }
-                        }
-                        if (!found) Debug.LogWarning("[LocalMute] Player not found in dictionary for admin menu");
-                    }
+                    Debug.Log($"[LocalMute] Opening admin menu for player: {player.Username}");
+                    LocalMuteClientMod.OpenAdminMenuFor(ui, row, player);
                 }
+                else Debug.LogWarning("[LocalMute] Player not found for scoreboard row (admin menu)");
             }
             catch (Exception e) { Debug.LogError("[LocalMute] OpenAdminMenuFor row failed: " + e); }
 
+            ev.StopImmediatePropagation();
             ev.StopPropagation();
-        });
+        }, TrickleDown.TrickleDown);
 
         row.AddToClassList("LM_RightClickBound");
     }
@@ -3095,19 +3029,18 @@ internal static class ScoreboardUtil
         menu.pickingMode = PickingMode.Position;
 
         // Dynamic Save/Unsaved button
-        string steamId = player.SteamId?.Value.ToString() ?? "0";
+        string steamId = (string.IsNullOrEmpty(player.SteamId) ? "0" : player.SteamId);
         string profileUrl = $"https://steamcommunity.com/profiles/{steamId}";
         bool isSaved = LocalMuteStore.IsSaved(steamId);
         bool isBlocked = LocalMuteStore.IsBlocked(steamId);
         
         var saveBtn = new UnityEngine.UIElements.Button(() => { 
-                string playerNameForBtn = player.Username?.Value.ToString() ?? "Unknown";
+                string playerNameForBtn = (string.IsNullOrEmpty(player.Username) ? "Unknown" : player.Username);
                 string playerNum = "";
                 try
                 {
-                    if (player.Number != null)
                     {
-                        int num = player.Number.Value;
+                        int num = player.Number;
                         if (num > 0 && num < 100)
                         {
                             playerNum = num.ToString();
@@ -3220,10 +3153,10 @@ internal static class ScoreboardUtil
         // Vote Kick button
         var kickBtn = new UnityEngine.UIElements.Button(() => 
         { 
-            string playerNameForKick = player.Username?.Value.ToString() ?? "Unknown";
+            string playerNameForKick = (string.IsNullOrEmpty(player.Username) ? "Unknown" : player.Username);
             string displayName = playerNameForKick;
             playerNameForKick = StripAdminTags(playerNameForKick);
-            string vkPlayerNumber = player.Number?.Value.ToString() ?? "?";
+            string vkPlayerNumber = player.Number.ToString();
             
             ShowVoteKickConfirmationDialog("VOTE KICK PLAYER", vkPlayerNumber, displayName, playerNameForKick, steamId);
         }) { text = "VOTE KICK" };
@@ -3245,7 +3178,7 @@ internal static class ScoreboardUtil
         mBtn.text = (isFullyMuted || isBlocked) ? "UNBLOCK" : "BLOCK";
         mBtn.clicked += () =>
         {
-            string playerNameForBtn = player.Username?.Value.ToString() ?? "Unknown";
+            string playerNameForBtn = (string.IsNullOrEmpty(player.Username) ? "Unknown" : player.Username);
             
             if (isFullyMuted || isBlocked)
             {
@@ -3380,7 +3313,7 @@ internal static class ScoreboardUtil
 
         // Send Message button (whisper prefill)
         var msgBtn = new UnityEngine.UIElements.Button(() => { 
-            string playerName = player.Username?.Value.ToString() ?? "Unknown";
+            string playerName = (string.IsNullOrEmpty(player.Username) ? "Unknown" : player.Username);
             string whisperText = $"/w {playerName} ";
             Debug.Log($"[LocalMute] Send Message button clicked for player: {playerName}");
             
@@ -3413,9 +3346,9 @@ internal static class ScoreboardUtil
         menu.Add(cBtn);
 
         // Visual polish: rounded card, player header, uniform rounded rows, fade-in.
-        string menuDisplayName = StripAdminTags(player.Username?.Value.ToString() ?? "Player");
+        string menuDisplayName = StripAdminTags((string.IsNullOrEmpty(player.Username) ? "Player" : player.Username));
         string menuNumber = "";
-        try { if (player.Number != null) { int n = player.Number.Value; if (n > 0 && n < 100) menuNumber = n.ToString(); } } catch { }
+        try { int n = player.Number; if (n > 0 && n < 100) menuNumber = n.ToString(); } catch { }
         PolishMenuCard(menu,
             string.IsNullOrEmpty(menuNumber) ? menuDisplayName : $"#{menuNumber}  {menuDisplayName}",
             "", MenuAccentPlayer);
@@ -3500,15 +3433,13 @@ internal static class ScoreboardUtil
     {
         Debug.Log("[LocalMute] Creating standalone info dialog");
         
-        // Get the UIDocument root
-        var uiDoc = ui.GetComponentInParent<UIDocument>();
-        if (uiDoc == null || uiDoc.rootVisualElement == null)
+        // B1572: attach to the game's UI root (UIManager.RootVisualElement; there is no UIDocument)
+        var root = GetTopLevelRoot();
+        if (root == null)
         {
-            Debug.LogError("[LocalMute] Could not find UIDocument root");
+            Debug.LogError("[LocalMute] Could not find the game UI root");
             return;
         }
-        
-        var root = uiDoc.rootVisualElement;
         
         // Create overlay
         var overlay = new VisualElement();
@@ -3775,22 +3706,19 @@ internal static class ScoreboardUtil
 
     private static System.Collections.IEnumerator KeepCursorActiveWhileDialogOpen(VisualElement overlay)
     {
-        while (overlay != null && overlay.parent != null)
+        // B1572: UIState.IsMouseRequired is recomputed by UIManager every frame from its views, so
+        // instead of forcing the flag each frame, hold a mouse-capture token for as long as this
+        // dialog is attached. One token per dialog so overlapping dialogs don't release each other.
+        string token = "localmute.dialog." + (overlay != null ? overlay.GetHashCode().ToString() : "0");
+        PoncePuck.Compat.MouseCapture.Hold(token);
+        try
         {
-            // Keep cursor unlocked and visible
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
-            UnityEngine.Cursor.visible = true;
-            
-            // B310: isMouseActive replaced with GlobalStateManager.UIState.IsMouseRequired
-            try
-            {
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
-            }
-            catch { }
-            
-            yield return null; // Wait one frame
+            while (overlay != null && overlay.parent != null)
+                yield return null; // Wait one frame
+        }
+        finally
+        {
+            PoncePuck.Compat.MouseCapture.Release(token);
         }
         
         Debug.Log("[LocalMute] Dialog closed, stopped keeping cursor active");
@@ -4010,10 +3938,10 @@ internal static class ScoreboardUtil
         menu.style.minWidth = 240;
         menu.pickingMode = PickingMode.Position;
 
-        string playerName = player.Username?.Value.ToString() ?? "Unknown";
+        string playerName = (string.IsNullOrEmpty(player.Username) ? "Unknown" : player.Username);
         string cleanPlayerName = StripAdminTags(playerName); // For admin commands
-        string steamId = player.SteamId?.Value.ToString() ?? "0";
-        string playerNumber = player.Number?.Value.ToString() ?? "?";
+        string steamId = (string.IsNullOrEmpty(player.SteamId) ? "0" : player.SteamId);
+        string playerNumber = player.Number.ToString();
 
         // The header is added by PolishMenuCard once every row exists, so it matches the player menu.
 
@@ -5247,12 +5175,11 @@ internal static class ScoreboardUtil
     {
         try
         {
-            var ui = UnityEngine.Object.FindFirstObjectByType<UIScoreboard>(UnityEngine.FindObjectsInactive.Include);
+            var ui = PoncePuck.Compat.Game.Scoreboard;
             if (ui == null) return;
-            var nm = NetworkManager.Singleton; if (nm == null) return;
-            foreach (var cc in nm.ConnectedClientsList)
+            foreach (var p in PoncePuck.Compat.Game.Players)
             {
-                var p = cc.PlayerObject ? cc.PlayerObject.GetComponent<Player>() : null; if (!p) continue;
+                if (!p) continue;
                 if (RosterSnapshot.GetSteamId(p) == sid)
                 {
                     LocalMuteClientMod.Scoreboard_UpdatePlayerUI(ui, p);
@@ -5263,44 +5190,44 @@ internal static class ScoreboardUtil
         catch (Exception e) { Debug.LogError("[LocalMute] RefreshRowForSteamId error: " + e); }
     }
 
+    // Our "locally muted" decoration around the scoreboard name. Kept as an exact prefix/suffix so
+    // it can be removed again without touching any rich text that is part of the name itself.
+    private const string MutedNamePrefix = "<color=#808080><s>";
+    private const string MutedNameSuffix = "</s></color>";
+
     public static void ApplyPlayerStyling_NameOnly(VisualElement row, Player player, bool muted, bool saved)
     {
         try
         {
             if (row == null || !player) return;
 
-            var labels = row.Query<Label>().ToList();
-            if (labels == null || labels.Count == 0) return;
-
-            var nameLabel = labels.OrderByDescending(l => (l.text ?? "").Length).FirstOrDefault();
+            // B1572: the name cell holds a Label named "UsernameLabel" (next to the mute and
+            // supporter icons). Fall back to the longest label for safety if that ever changes.
+            var nameLabel = row.Q<Label>("UsernameLabel");
+            if (nameLabel == null)
+            {
+                var labels = row.Query<Label>().ToList();
+                if (labels == null || labels.Count == 0) return;
+                nameLabel = labels.OrderByDescending(l => (l.text ?? "").Length).FirstOrDefault();
+            }
             if (nameLabel == null) return;
 
-            // Clean previous styling (remove strikethrough, underline, color tags)
-            string cleanText = nameLabel.text
-                .Replace("<s>", "").Replace("</s>", "")
-                .Replace("<u>", "").Replace("</u>", "")
-                .Replace("<color=#808080>", "").Replace("</color>", "");
+            // Remove our previous styling. The game rewrites this label on every scoreboard render,
+            // so this only matters when we restyle between renders (e.g. right after a mute toggle).
+            string cleanText = nameLabel.text ?? "";
+            if (cleanText.StartsWith(MutedNamePrefix, StringComparison.Ordinal) &&
+                cleanText.EndsWith(MutedNameSuffix, StringComparison.Ordinal) &&
+                cleanText.Length >= MutedNamePrefix.Length + MutedNameSuffix.Length)
+            {
+                cleanText = cleanText.Substring(MutedNamePrefix.Length,
+                    cleanText.Length - MutedNamePrefix.Length - MutedNameSuffix.Length);
+            }
 
-            // Apply styling based on status
-            // Saved players always appear normal (no styling)
-            if (saved)
-            {
-                // Saved players: no special styling, always normal
-                nameLabel.text = cleanText;
-                nameLabel.style.opacity = 1f;
-            }
-            else if (muted)
-            {
-                // Muted/blocked players: strikethrough + grey
-                nameLabel.text = $"<color=#808080><s>{cleanText}</s></color>";
-                nameLabel.style.opacity = 1f;
-            }
-            else
-            {
-                // Normal player
-                nameLabel.text = cleanText;
-                nameLabel.style.opacity = 1f;
-            }
+            // Saved players always appear normal; muted/blocked players get strikethrough + grey.
+            string wanted = (!saved && muted) ? MutedNamePrefix + cleanText + MutedNameSuffix : cleanText;
+            if (!string.Equals(nameLabel.text, wanted, StringComparison.Ordinal))
+                nameLabel.text = wanted;
+            nameLabel.style.opacity = 1f;
         }
         catch (Exception e) { Debug.LogError("[LocalMute] ApplyPlayerStyling_NameOnly error: " + e); }
     }
@@ -5379,20 +5306,6 @@ internal static class ScoreboardUtil
         catch (Exception e) { Debug.LogError("[LocalMute] Steam overlay profile open failed: " + e); }
         return false;
     }
-    private static bool _visibilityHooked;
-    public static void EnsureVisibilityCloseHook(UIScoreboard ui)
-    {
-        if (ui == null || _visibilityHooked) return;
-        try
-        {
-            // B310: UIView exposes a public Action<UIView> OnVisibility delegate (not an event).
-            // Combine our handler in so we close menus whenever the scoreboard visibility flips.
-            ui.OnVisibility = (Action<UIView>)Delegate.Combine(ui.OnVisibility, new Action<UIView>(_ => CloseAllMenus()));
-            _visibilityHooked = true;
-        }
-        catch { }
-    }
-
 }
 public static class PlayerTypingDetector
 {
@@ -5470,7 +5383,7 @@ public static class PlayerTypingDetector
                     activePlayers.Add(sid);
                     bool isTyping = IsTyping(p);
                     bool isTalking = IsTalking(p); // Check actual PlayerVoiceRecorder.IsRecording
-                    string playerName = p.Username.Value.ToString();
+                    string playerName = PoncePuck.Compat.Game.Username(p);
                     
                     if (!_playerActivities.ContainsKey(sid))
                     {

@@ -72,8 +72,7 @@ namespace PoncePuck.Keybinds
             try
             {
                 // Check game's UIChat focus (UI Toolkit TextField, not detected by EventSystem)
-                var chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
-                if (chat != null && chat.IsFocused) return true;
+                if (PoncePuck.Compat.Game.IsChatFocused) return true;
 
                 var es = EventSystem.current; if (es == null) return false;
                 var go = es.currentSelectedGameObject; if (go == null) return false;

@@ -18,7 +18,7 @@ namespace PoncePuck.Keybinds
 
         private void EnsureCaptureOverlay(UITK.VisualElement root)
         {
-            var host = (root as UITK.VisualElement) ?? _doc?.rootVisualElement ?? _lastRoot;
+            var host = (root as UITK.VisualElement) ?? DocRoot ?? _lastRoot;
             if (host == null) return;
 
             // If we already have an overlay, keep it but ensure it's attached to the active host.
@@ -123,12 +123,8 @@ namespace PoncePuck.Keybinds
             _onChordCaptured = null;
             
             // Keep the panel state active - don't call ForceCleanupUI()
-            // Ensure cursor stays visible and mouse active
-            var uiState = GlobalStateManager.UIState;
-            uiState.IsMouseRequired = true;
-            GlobalStateManager.UIState = uiState;
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
-            UnityEngine.Cursor.visible = true;
+            // Ensure cursor stays visible and mouse active (the panel is coming back)
+            PoncePuck.Compat.MouseCapture.Hold(PanelCaptureToken);
             
             // Buttons remain hidden - UpdateButtonVisibility will handle showing them when appropriate
         }
@@ -186,11 +182,9 @@ namespace PoncePuck.Keybinds
 
         private IEnumerator CaptureChordRoutine()
         {
-            var uiState = GlobalStateManager.UIState;
-            uiState.IsMouseRequired = true;
-            GlobalStateManager.UIState = uiState;
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
-            UnityEngine.Cursor.visible = true;
+            // Keep the mouse free for the capture overlay (released by Update once neither the
+            // panel nor a capture is showing).
+            PoncePuck.Compat.MouseCapture.Hold(PanelCaptureToken);
 
             var kb = UnityEngine.InputSystem.Keyboard.current;
             var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -291,7 +285,7 @@ namespace PoncePuck.Keybinds
 
        private void ForceCleanupUI()
             {
-                var root = _blockScope ?? GetAttachRoot(_doc?.rootVisualElement ?? _lastRoot);
+                var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
                 if (root == null) return;
 
                 // ensure overlays are hidden
