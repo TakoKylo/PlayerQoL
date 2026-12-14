@@ -15,36 +15,18 @@ namespace PoncePuck.Keybinds
     {
         // cached UIChat instance & methods
         private UnityEngine.Object _uiChatObj;
-        private bool _chatMethodsResolved;
-        private MethodInfo _chatSend1; // (string)
-        private MethodInfo _chatSend2; // (string,bool)
 
 private void TrySendChat(string text)
 {
     if (string.IsNullOrEmpty(text)) return;
 
-    // B310: Chat sending moved to ChatManager
+    // B1572: ChatManager.Client_SendChatMessage is private. The chat box itself raises
+    // ChatMessageSendRequested, which ChatManager turns into the send (and which our
+    // local-command prefix on Client_SendChatMessage still sees).
     try
     {
-        var chatMgr = NetworkBehaviourSingleton<ChatManager>.Instance;
-        if (chatMgr != null)
-        {
-            chatMgr.Client_SendChatMessage(text, false, false);
-            return;
-        }
-    }
-    catch { }
-
-    // Fallback: try reflection on UIChat
-    var ui = GetUIChatObj();
-    if (ui == null) { Debug.LogWarning("[PPKB] UIChat not found."); return; }
-
-    ResolveChatMethods(ui.GetType());
-    try
-    {
-        if (_chatSend2 != null)      _chatSend2.Invoke(ui, new object[] { text, false });
-        else if (_chatSend1 != null) _chatSend1.Invoke(ui, new object[] { text });
-        else Debug.LogWarning("[PPKB] No compatible UIChat send method.");
+        if (!PoncePuck.Compat.Game.SendChat(text))
+            Debug.LogWarning("[PPKB] ChatManager not available; chat not sent.");
     }
     catch (Exception e) { Debug.LogError("[PPKB] TrySendChat failed: " + e); }
 }
@@ -52,6 +34,9 @@ private void TrySendChat(string text)
         /// <summary>Shared access for other helpers (e.g., SafeEcho).</summary>
         private UnityEngine.Object GetUIChatObj()
         {
+            if (_uiChatObj != null) return _uiChatObj;
+
+            try { _uiChatObj = PoncePuck.Compat.Game.Chat; } catch { }
             if (_uiChatObj != null) return _uiChatObj;
 
             // Find UIChat type by name from any loaded assembly
@@ -76,40 +61,6 @@ private void TrySendChat(string text)
             catch { }
 
             return _uiChatObj;
-        }
-
-        private void ResolveChatMethods(Type chatType)
-        {
-            if (_chatMethodsResolved && (_chatSend1 != null || _chatSend2 != null)) return;
-            _chatSend1 = null; _chatSend2 = null;
-
-            foreach (var m in chatType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-            {
-                var ps = m.GetParameters();
-
-                // common explicit name
-                if (m.Name == "Client_SendClientChatMessage")
-                {
-                    if (ps.Length == 1 && ps[0].ParameterType == typeof(string)) { _chatSend1 = m; continue; }
-                    if (ps.Length == 2 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(bool)) { _chatSend2 = m; continue; }
-                }
-
-                // heuristic fallback
-                if (_chatSend1 == null && ps.Length == 1 && ps[0].ParameterType == typeof(string) &&
-                    m.Name.IndexOf("Send", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    m.Name.IndexOf("Chat", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    _chatSend1 = m;
-                }
-                if (_chatSend2 == null && ps.Length == 2 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(bool) &&
-                    m.Name.IndexOf("Send", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    m.Name.IndexOf("Chat", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    _chatSend2 = m;
-                }
-            }
-
-            _chatMethodsResolved = true;
         }
 
         // ---- small helpers kept so other partials compile unchanged ----
@@ -226,12 +177,12 @@ private void TrySendChat(string text)
         {
             try
             {
-                // B310 flow: ensure chat input is visible/active before writing text.
+                // B1572 flow: open the chat input the same way the chat key does (ChatInputRequested),
+                // which focuses the view and shows/clears the text field. Fall back to calling the
+                // private StartInput directly if the event path did not focus it.
                 var tUi = ui.GetType();
-                tUi.GetMethod("Show", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(ui, null);
-                InvokeStartInput(tUi, ui);
-                tUi.GetMethod("ShowTextField", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(ui, null);
-                tUi.GetMethod("Focus", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(ui, null);
+                if (!PoncePuck.Compat.Game.OpenChatInput(false))
+                    InvokeStartInput(tUi, ui);
 
                 // Try known field names in order: B310 (textField), then legacy fallback (chatTextField).
                 foreach (var fieldName in new[] { "textField", "chatTextField" })
@@ -384,28 +335,11 @@ private void TrySendChat(string text)
             }
             Debug.Log("[PPKB] UIChat object found, attempting forced prefill...");
 
-            // Try to ensure chat is open first
+            // Try to ensure chat is open first (B1572: same event the chat key raises)
             try
             {
-                var chatType = ui.GetType();
-                chatType.GetMethod("Show", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(ui, null);
-                InvokeStartInput(chatType, ui);
-                chatType.GetMethod("ShowTextField", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(ui, null);
-
-                var openMethods = chatType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                    .Where(m => m.Name.ToLowerInvariant().Contains("open") || m.Name.ToLowerInvariant().Contains("show"))
-                    .Where(m => m.GetParameters().Length == 0);
-                
-                foreach (var method in openMethods)
-                {
-                    try 
-                    { 
-                        method.Invoke(ui, null); 
-                        Debug.Log($"[PPKB] Called chat open method: {method.Name}");
-                        break;
-                    } 
-                    catch { }
-                }
+                if (!PoncePuck.Compat.Game.OpenChatInput(false))
+                    InvokeStartInput(ui.GetType(), ui);
             }
             catch (Exception e) { Debug.Log($"[PPKB] Failed to open chat: {e.Message}"); }
 

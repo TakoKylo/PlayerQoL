@@ -35,7 +35,9 @@ namespace PoncePuck.Keybinds
         private UITK.Button _tabActions, _tabCommands, _tabSocial, _tabSettings;
         private UITK.VisualElement _actionsSectionVE, _commandsSectionVE, _socialSectionVE, _settingsSectionVE;
 
-        private UITK.UIDocument _doc;
+        // B1572: the game UI is one PanelRenderer owned by UIManager (no UIDocument any more).
+        private static UITK.VisualElement DocRoot => PoncePuck.Compat.Game.Root;
+        private const string PanelCaptureToken = "ppkb.panel";
         private UITK.Button _ppkbCloseButton;
 
         private bool _buttonsWiredForThisRoot;
@@ -45,9 +47,6 @@ namespace PoncePuck.Keybinds
 
         // cursor state for panel
         private bool _savedCursorState = false;
-        private bool _prevMouseActive = false;
-        private CursorLockMode _prevLockState = CursorLockMode.None;
-        private bool _prevCursorVisible = false;
 
         // tabs
         private enum PpkbTab { Positions, Commands, Social, Settings }
@@ -80,10 +79,10 @@ namespace PoncePuck.Keybinds
             // Try to get the font from the game's PanelSettings (matches base game font exactly)
             try
             {
-                var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-                if (uiManager != null && uiManager.PanelSettings != null)
+                var panelSettings = PoncePuck.Compat.Game.PanelSettings;
+                if (panelSettings != null)
                 {
-                    var textSettings = uiManager.PanelSettings.textSettings;
+                    var textSettings = panelSettings.textSettings;
                     if (textSettings != null && textSettings.defaultFontAsset != null)
                     {
                         _uiTextFont = textSettings.defaultFontAsset.sourceFontFile;
@@ -226,6 +225,7 @@ namespace PoncePuck.Keybinds
         ClearInputActions(); 
         HookKeyboardEvent(false); 
         HideBackgroundMenuButtons(false); 
+        PoncePuck.Compat.MouseCapture.Release(PanelCaptureToken);
     }
 
         private void Update()
@@ -242,6 +242,11 @@ namespace PoncePuck.Keybinds
             bool isPanelVisible = _ppkbPanel != null && 
                 (_ppkbPanel.style.display == UITK.DisplayStyle.Flex || 
                  _ppkbPanel.resolvedStyle.display == UITK.DisplayStyle.Flex);
+
+            // B1572: UIManager derives the cursor / input-blocking state from its registered views
+            // every frame, so hold a capture token for exactly as long as our UI is on screen
+            // (the panel itself is hidden while a key capture is running).
+            PoncePuck.Compat.MouseCapture.Set(PanelCaptureToken, isPanelVisible || _isCapturing);
             
             if (isPanelVisible && !_isCapturing)
             {
@@ -281,13 +286,18 @@ namespace PoncePuck.Keybinds
         
         // UpdateButtonVisibility is no longer needed since ModMenuHub handles the menu button
         
+        private Action<ClientConnected> _onClientConnected;
+        private Action<ClientStopped> _onClientStopped;
+
         private void HookClientEvents()
         {
             try
             {
-                // EventManager is static in B310
-                EventManager.AddEventListener("Event_OnClientConnected", new Action<Dictionary<string, object>>(OnClientConnected));
-                EventManager.AddEventListener("Event_OnDisconnected", new Action<Dictionary<string, object>>(OnClientDisconnected));
+                // B1572: typed events. Keep the delegate instances so Unsubscribe can find them.
+                if (_onClientConnected == null) _onClientConnected = OnClientConnected;
+                if (_onClientStopped == null) _onClientStopped = OnClientDisconnected;
+                EventManager.Subscribe(_onClientConnected);
+                EventManager.Subscribe(_onClientStopped);
                 _clientEventsHooked = true;
             }
             catch { }
@@ -298,15 +308,14 @@ namespace PoncePuck.Keybinds
             if (!_clientEventsHooked) return;
             try
             {
-                // EventManager is static in B310
-                EventManager.RemoveEventListener("Event_OnClientConnected", new Action<Dictionary<string, object>>(OnClientConnected));
-                EventManager.RemoveEventListener("Event_OnDisconnected", new Action<Dictionary<string, object>>(OnClientDisconnected));
+                if (_onClientConnected != null) EventManager.Unsubscribe(_onClientConnected);
+                if (_onClientStopped != null) EventManager.Unsubscribe(_onClientStopped);
                 _clientEventsHooked = false;
             }
             catch { }
         }
         
-        private void OnClientConnected(Dictionary<string, object> message)
+        private void OnClientConnected(ClientConnected message)
         {
             try
             {
@@ -326,7 +335,7 @@ namespace PoncePuck.Keybinds
             }
         }
         
-        private void OnClientDisconnected(Dictionary<string, object> message)
+        private void OnClientDisconnected(ClientStopped message)
         {
             try
             {
@@ -495,9 +504,7 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                var uiMgr = UnityEngine.Object.FindFirstObjectByType<UIManager>(UnityEngine.FindObjectsInactive.Include);
-                _doc = uiMgr != null ? uiMgr.UIDocument : UnityEngine.Object.FindFirstObjectByType<UITK.UIDocument>(UnityEngine.FindObjectsInactive.Include);
-                var root = _doc != null ? _doc.rootVisualElement : null;
+                var root = DocRoot;
                 if (root == null) return;
 
                 if (_lastRoot != root)
@@ -517,11 +524,6 @@ namespace PoncePuck.Keybinds
             }
             catch (Exception e) { Debug.LogException(e); }
         }
-
-        private static readonly FieldInfo _fiMainSettings =
-            typeof(UIMainMenu).GetField("settingsButton", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly FieldInfo _fiPauseSettings =
-            typeof(UIPauseMenu).GetField("settingsButton", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private static void CopyClasses(UITK.VisualElement from, UITK.VisualElement to)
         {
@@ -596,33 +598,16 @@ namespace PoncePuck.Keybinds
 
         private UITK.VisualElement GetAttachRoot(UITK.VisualElement fallbackRoot)
         {
-            try
-            {
-                var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-                if (main != null && _fiMainSettings != null)
-                {
-                    var sb = _fiMainSettings.GetValue(main) as UITK.Button;
-                    var cont = sb?.parent?.parent;
-                    if (cont != null) return cont;
-                }
-                var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
-                if (pause != null && _fiPauseSettings != null)
-                {
-                    var sb = _fiPauseSettings.GetValue(pause) as UITK.Button;
-                    var cont = sb?.parent?.parent;
-                    if (cont != null) return cont;
-                }
-            }
-            catch { }
-            return (fallbackRoot as UITK.VisualElement) ?? _doc?.rootVisualElement ?? (_lastRoot as UITK.VisualElement);
+            // B1572: every menu is a view that UIManager shows, hides and fades as a whole, and the
+            // main / pause menu containers are no longer full-screen. Parenting the panel inside
+            // them would tie its size and visibility to that view, so always attach to the panel
+            // root (which is what the paused case already did).
+            return fallbackRoot ?? DocRoot ?? _lastRoot;
         }
 
         private UITK.VisualElement ChooseAttachRoot()
         {
-            var docRoot = _doc?.rootVisualElement ?? _lastRoot;
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
-            if (pause != null && pause.isActiveAndEnabled) return docRoot; // attach to document root while paused
-            return GetAttachRoot(docRoot);
+            return GetAttachRoot(DocRoot ?? _lastRoot);
         }
 
         public void OpenPPKBPanel()
@@ -636,19 +621,10 @@ namespace PoncePuck.Keybinds
             
             if (_ppkbPanel == null) { TryHookNavMenus(); if (_ppkbPanel == null) return; }
 
-            var ui = MonoBehaviourSingleton<UIManager>.Instance;
-            if (ui != null)
-            {
-                _prevMouseActive = GlobalStateManager.UIState.IsMouseRequired;
-                _prevLockState = UnityEngine.Cursor.lockState;
-                _prevCursorVisible = UnityEngine.Cursor.visible;
-                _savedCursorState = true;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
-            }
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
-            UnityEngine.Cursor.visible = true;
+            // The game owns the cursor (it follows UIState.IsMouseRequired); ask for it by holding
+            // a capture token rather than writing UIState / Cursor directly.
+            _savedCursorState = true;
+            PoncePuck.Compat.MouseCapture.Hold(PanelCaptureToken);
 
             var attachRoot = ChooseAttachRoot();
             _blockScope = attachRoot;
@@ -682,7 +658,7 @@ namespace PoncePuck.Keybinds
             _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
             _ppkbPanel.style.display = UITK.DisplayStyle.None;
 
-            var root = _blockScope ?? GetAttachRoot(_doc?.rootVisualElement ?? _lastRoot);
+            var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
             MaskSiblingsForClicks(root, false);
             
             // Only return to hub if the panel was actually visible
@@ -705,13 +681,9 @@ namespace PoncePuck.Keybinds
                 Debug.LogError($"[PPKB] Failed to open hub: {e}");
                 // Fallback: restore state manually
                 HideBackgroundMenuButtons(false);
+                PoncePuck.Compat.MouseCapture.Release(PanelCaptureToken);
                 if (_savedCursorState)
                 {
-                    var uiState = GlobalStateManager.UIState;
-                    uiState.IsMouseRequired = _prevMouseActive;
-                    GlobalStateManager.UIState = uiState;
-                    UnityEngine.Cursor.lockState = _prevLockState;
-                    UnityEngine.Cursor.visible = _prevCursorVisible;
                     _savedCursorState = false;
                     ForceCleanupUI();
                 }
@@ -737,7 +709,7 @@ namespace PoncePuck.Keybinds
             _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
             _ppkbPanel.style.display = UITK.DisplayStyle.None;
 
-            var root = _blockScope ?? GetAttachRoot(_doc?.rootVisualElement ?? _lastRoot);
+            var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
             MaskSiblingsForClicks(root, false);
             _blockScope = null;
             
@@ -753,13 +725,9 @@ namespace PoncePuck.Keybinds
                 Debug.LogError($"[PPKB] Failed to full close: {e}");
                 // Fallback: restore state manually
                 HideBackgroundMenuButtons(false);
+                PoncePuck.Compat.MouseCapture.Release(PanelCaptureToken);
                 if (_savedCursorState)
                 {
-                    var uiState2 = GlobalStateManager.UIState;
-                    uiState2.IsMouseRequired = _prevMouseActive;
-                    GlobalStateManager.UIState = uiState2;
-                    UnityEngine.Cursor.lockState = _prevLockState;
-                    UnityEngine.Cursor.visible = _prevCursorVisible;
                     _savedCursorState = false;
                     ForceCleanupUI();
                 }
@@ -807,11 +775,11 @@ namespace PoncePuck.Keybinds
             try
             {
                 // Check if the game's Settings panel is visible
-                var uiSettings = MonoBehaviourSingleton<UISettings>.Instance;
+                var uiSettings = PoncePuck.Compat.Game.Settings;
                 if (uiSettings != null && uiSettings.IsVisible) return true;
                 
                 // Check for settings container (fast - single element lookup)
-                var root = _doc?.rootVisualElement ?? _lastRoot;
+                var root = DocRoot ?? _lastRoot;
                 if (root != null)
                 {
                     var settingsContainer = root.Q("SettingsContainer");
@@ -836,7 +804,7 @@ namespace PoncePuck.Keybinds
 
         private void HideBackgroundMenuButtons(bool hide)
         {
-            var root = _blockScope ?? GetAttachRoot(_doc?.rootVisualElement ?? _lastRoot);
+            var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
             if (root == null) return;
 
             if (hide)

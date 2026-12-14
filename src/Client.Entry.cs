@@ -33,13 +33,19 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
             Debug.Log("[PPKB] Ping sound preloading started.");
 
             // Headless or no TMP? Skip UI.
-            var hasTMP = HarmonyLib.AccessTools.TypeByName("TMPro.TMP_Text") != null;
+            // TypeByName only sees assemblies that are already loaded; the game is UI Toolkit based
+            // now and may not have touched TextMeshPro yet when mods are enabled, so also try to
+            // resolve the type directly before deciding there is no client UI.
+            var hasTMP = HarmonyLib.AccessTools.TypeByName("TMPro.TMP_Text") != null || CanLoadTMP();
             var isHeadless = Application.isBatchMode || !hasTMP;
 
             if (!isHeadless)
             {
                 _host = new GameObject("[PPKB Host]");
                 UnityEngine.Object.DontDestroyOnLoad(_host);
+                // B1572: registers a view with the game's UIManager so mod panels can ask for the
+                // mouse / block game input (replaces writing GlobalStateManager.UIState directly).
+                _host.AddComponent<PoncePuck.Compat.ModCaptureView>();
                 _host.AddComponent<PoncePuck.Keybinds.KeybindRunner>();
 
                 // Add LocalMute runner to the same host GameObject
@@ -65,6 +71,19 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
             _harmony = null; _host = null;
             return false;
         }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool CanLoadTMP()
+    {
+        try { return ProbeTMP() != null; }
+        catch { return false; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static Type ProbeTMP()
+    {
+        return typeof(TMPro.TMP_Text);
     }
 
     public bool OnDisable()

@@ -476,7 +476,6 @@ namespace PonceMods.Shared
     public class ModMenuHubRunner : MonoBehaviour
     {
         // UI state
-        private UITK.UIDocument _doc;
         private UITK.VisualElement _lastRoot;
         private UITK.Button _mainMenuBtn;
         private UITK.Button _pauseMenuBtn;
@@ -519,8 +518,6 @@ namespace PonceMods.Shared
         // Cursor state
         private bool _savedCursorState = false;
         private CursorLockMode _prevLockState = CursorLockMode.None;
-        private bool _prevCursorVisible = false;
-        private bool _prevMouseActive = false;
         
         // Throttling for expensive lookups
         private float _lastMenuHookTime = 0f;
@@ -538,6 +535,13 @@ namespace PonceMods.Shared
         private bool _isPrimary = false;
         
         public bool IsPanelOpen => _modPanel != null && _modPanel.style.display == UITK.DisplayStyle.Flex;
+
+        private const string CaptureToken = "modhub.panel";
+
+        private void OnDisable()
+        {
+            PoncePuck.Compat.MouseCapture.Release(CaptureToken);
+        }
         
         public bool IsPrimary => _isPrimary;
         
@@ -559,6 +563,10 @@ namespace PonceMods.Shared
             if (!_isPrimary) return;
             
             TryHookMenus();
+
+            // B1572: the cursor / input-blocking state is derived by UIManager from its registered
+            // views every frame, so hold a capture token for exactly as long as the hub is showing.
+            PoncePuck.Compat.MouseCapture.Set(CaptureToken, IsPanelOpen);
             
             // Handle ESC key ONLY when hub panel is actually visible and displayed
             // Don't intercept ESC otherwise - let the game handle pause menu
@@ -603,8 +611,8 @@ namespace PonceMods.Shared
                 if (_cachedUIManager == null)
                     _cachedUIManager = FindFirstObjectByType<UIManager>(FindObjectsInactive.Include);
                 
-                _doc = _cachedUIManager != null ? _cachedUIManager.UIDocument : FindFirstObjectByType<UITK.UIDocument>(FindObjectsInactive.Include);
-                var root = _doc?.rootVisualElement;
+                // B1572: UIManager renders through a PanelRenderer; its root replaces UIDocument.rootVisualElement.
+                var root = _cachedUIManager != null ? _cachedUIManager.RootVisualElement : null;
                 if (root == null) return;
                 
                 if (_lastRoot != root)
@@ -632,8 +640,8 @@ namespace PonceMods.Shared
         {
             if (root == null || _buttonsWired) return;
             
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            var main = PoncePuck.Compat.Game.MainMenu;
+            var pause = PoncePuck.Compat.Game.PauseMenu;
             
             // MAIN menu button
             if (main != null && _fiMainSettings != null && _mainMenuBtn == null)
@@ -740,7 +748,7 @@ namespace PonceMods.Shared
             if (_panelBuilt || _modPanel != null) return;
             if (root == null) return;
             
-            var attachRoot = _doc?.rootVisualElement ?? root;
+            var attachRoot = root;
             
             // Remove any existing elements
             attachRoot.Q<UITK.VisualElement>("ModMenuHub_Backdrop")?.RemoveFromHierarchy();
@@ -944,29 +952,20 @@ namespace PonceMods.Shared
         {
             if (_modPanel == null) return;
             
-            // Save cursor state
-            var ui = MonoBehaviourSingleton<UIManager>.Instance;
-            if (ui != null)
-            {
-                _prevMouseActive = GlobalStateManager.UIState.IsMouseRequired;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
-            }
+            // Remember how we were opened, then ask the game for the mouse. The game owns the
+            // cursor now (ApplicationManager follows UIState.IsMouseRequired), so we only hold a
+            // capture token instead of writing UIState / Cursor ourselves.
             _prevLockState = UnityEngine.Cursor.lockState;
-            _prevCursorVisible = UnityEngine.Cursor.visible;
             _savedCursorState = true;
-            
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
-            UnityEngine.Cursor.visible = true;
+            PoncePuck.Compat.MouseCapture.Hold(CaptureToken);
             
             // Hide menu buttons when opening the hub
             HideMenuButtons(true);
             
             // Also explicitly hide MOD HUB buttons by querying for them directly
             // (instance variables may not be set if another mod instance created the button)
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            var main = PoncePuck.Compat.Game.MainMenu;
+            var pause = PoncePuck.Compat.Game.PauseMenu;
             if (main != null && _fiMainSettings != null)
             {
                 var refBtn = _fiMainSettings.GetValue(main) as UITK.Button;
@@ -981,7 +980,7 @@ namespace PonceMods.Shared
             }
             
             // Bring to front
-            var root = _doc?.rootVisualElement ?? _lastRoot;
+            var root = PoncePuck.Compat.Game.Root ?? _lastRoot;
             if (root != null)
             {
                 _modBackdrop?.RemoveFromHierarchy();
@@ -1011,16 +1010,10 @@ namespace PonceMods.Shared
             if (restoreMenuButtons)
                 HideMenuButtons(false);
             
-            // Restore cursor state
-            if (_savedCursorState)
-            {
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = _prevMouseActive;
-                GlobalStateManager.UIState = uiState;
-                UnityEngine.Cursor.lockState = _prevLockState;
-                UnityEngine.Cursor.visible = _prevCursorVisible;
-                _savedCursorState = false;
-            }
+            // Give the mouse back. The game re-locks the cursor by itself if nothing else
+            // (pause menu, another mod panel) still needs it.
+            PoncePuck.Compat.MouseCapture.Release(CaptureToken);
+            _savedCursorState = false;
             
             Debug.Log("[ModMenuHub] Closed modifications panel");
         }
@@ -1052,22 +1045,12 @@ namespace PonceMods.Shared
             bool isConnectedToServer = nm != null && nm.IsConnectedClient;
             bool isOnIce = isConnectedToServer && IsLocalPlayerOnIce();
             
-            if (isOnIce)
-            {
-                // On ice: lock cursor and hide it (game state)
-                UnityEngine.Cursor.lockState = CursorLockMode.Locked;
-                UnityEngine.Cursor.visible = false;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = false;
-                GlobalStateManager.UIState = uiState;
-            }
-            else if (isConnectedToServer)
-            {
-                // Connected but not on ice (e.g., bench/spectating): show cursor but unlocked
-                UnityEngine.Cursor.lockState = CursorLockMode.None;
-                UnityEngine.Cursor.visible = true;
-            }
-            // else: main menu - cursor already managed by game
+            // Release our hold on the mouse and, when in a match, also leave the pause menu the
+            // hub was opened from - ESC from a mod panel has always meant "back to the game".
+            // The game then locks or frees the cursor itself from what is still on screen.
+            PoncePuck.Compat.MouseCapture.Release(CaptureToken);
+            if (isConnectedToServer)
+                PoncePuck.Compat.Game.ClosePauseMenuIfOpen();
             
             _savedCursorState = false;
             
@@ -1104,51 +1087,49 @@ namespace PonceMods.Shared
             return false;
         }
 
+        // Buttons this hub hid itself. B1572's menus hide some of their own buttons depending on
+        // context (e.g. SERVER BROWSER during the tutorial), so only ever restore what we hid.
+        private readonly List<UITK.VisualElement> _hiddenMenuButtons = new List<UITK.VisualElement>();
+
         private void HideMenuButtons(bool hide)
         {
-            // Only hide/show Button children, not all elements (avoids hiding the whole menu container)
-            var displayStyle = hide ? UITK.DisplayStyle.None : UITK.DisplayStyle.Flex;
+            if (!hide)
+            {
+                int restored = 0;
+                foreach (var b in _hiddenMenuButtons)
+                {
+                    if (b == null) continue;
+                    b.style.display = UITK.DisplayStyle.Flex;
+                    restored++;
+                }
+                _hiddenMenuButtons.Clear();
+                Debug.Log($"[ModMenuHub] Restored {restored} menu buttons");
+                return;
+            }
+
             int count = 0;
-            
-            // Main menu buttons only
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-            if (main != null && _fiMainSettings != null)
+            count += HideButtonSiblings(PoncePuck.Compat.Game.MainMenu, _fiMainSettings);
+            count += HideButtonSiblings(PoncePuck.Compat.Game.PauseMenu, _fiPauseSettings);
+            Debug.Log($"[ModMenuHub] Hid {count} menu buttons");
+        }
+
+        private int HideButtonSiblings(object menu, FieldInfo settingsButtonField)
+        {
+            if (menu == null || settingsButtonField == null) return 0;
+            var refBtn = settingsButtonField.GetValue(menu) as UITK.Button;
+            if (refBtn?.parent == null) return 0;
+
+            int count = 0;
+            foreach (var child in refBtn.parent.Children())
             {
-                var refBtn = _fiMainSettings.GetValue(main) as UITK.Button;
-                if (refBtn?.parent != null)
-                {
-                    foreach (var child in refBtn.parent.Children())
-                    {
-                        // Only toggle Button elements, not container elements
-                        if (child is UITK.Button)
-                        {
-                            child.style.display = displayStyle;
-                            count++;
-                        }
-                    }
-                }
+                // Only toggle Button elements, not container elements
+                if (!(child is UITK.Button)) continue;
+                if (child.style.display == UITK.DisplayStyle.None) continue; // already hidden (by the game or by us)
+                child.style.display = UITK.DisplayStyle.None;
+                _hiddenMenuButtons.Add(child);
+                count++;
             }
-            
-            // Pause menu buttons only
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
-            if (pause != null && _fiPauseSettings != null)
-            {
-                var refBtn = _fiPauseSettings.GetValue(pause) as UITK.Button;
-                if (refBtn?.parent != null)
-                {
-                    foreach (var child in refBtn.parent.Children())
-                    {
-                        // Only toggle Button elements, not container elements
-                        if (child is UITK.Button)
-                        {
-                            child.style.display = displayStyle;
-                            count++;
-                        }
-                    }
-                }
-            }
-            
-            Debug.Log($"[ModMenuHub] {(hide ? "Hid" : "Restored")} {count} menu buttons");
+            return count;
         }
         
         private void OnDestroy()

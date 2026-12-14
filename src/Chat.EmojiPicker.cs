@@ -56,7 +56,7 @@ namespace PoncePuck.LocalMute
         public static void EnsureAttached()
         {
             UIChat chat;
-            try { chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat; }
+            try { chat = PoncePuck.Compat.Game.Chat; }
             catch { return; }
             if (chat == null) return;
 

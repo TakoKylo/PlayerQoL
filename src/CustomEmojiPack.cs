@@ -188,6 +188,27 @@ namespace PoncePuck.LocalMute
         }
 
         /// <summary>
+        /// Undo <see cref="TryApplyInlineEmojis"/> for a row: put the game's label back where the
+        /// wrapper sits and drop the wrapper (with its images / extra text runs). B1572 rewrites a
+        /// row's label text on every chat render, so a row whose text changed has to be rebuilt
+        /// from a clean state. No-op when the label is not inside one of our wrappers.
+        /// </summary>
+        public static void UnwrapInlineEmojis(Label label)
+        {
+            if (label == null) return;
+            var wrapper = label.parent;
+            if (wrapper == null || wrapper.name != WrapperName) return;
+
+            var row = wrapper.parent;
+            if (row == null) return;
+
+            int idx = row.IndexOf(wrapper);
+            label.RemoveFromHierarchy();
+            wrapper.RemoveFromHierarchy();
+            row.Insert(Mathf.Clamp(idx, 0, row.childCount), label);
+        }
+
+        /// <summary>
         /// UIChatMessage.Focus/Blur toggle the ".blurred" USS class on the row's own Label to fade
         /// expired messages. Our emoji content lives in a sibling wrapper (a Label can't host child
         /// elements - Yoga drops the text measure once a node has children, which collapses the row),
