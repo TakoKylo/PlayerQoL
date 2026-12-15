@@ -53,7 +53,7 @@ namespace PoncePuck.Keybinds
     public class CommandKeybindConfig
     {
         public List<string> extraCommands = new List<string>(); // "/vs:J"
-        public List<string> prefills = new List<string>();      // "/w |U"
+        public List<string> prefills = new List<string>();      // "<text>|<KEY>": KEY opens chat pre-filled with <text>
 
         // Position-specific settings stored as strings: "POSITION:SETTINGTYPE:VALUE"
         // e.g., "RW:FOV:90", "G:Handedness:Left"
@@ -178,44 +178,19 @@ namespace PoncePuck.Keybinds
             }
         }
 
-        // NEW persisted audio/mention settings
+        // Persisted settings
         public bool enableTagCustomization = false;  // Enable tag/color customization (default disabled)
-        public bool autoApplyTagOnJoin = true;  // Auto-apply tag/color when joining server (default on)
-        public string customTag = "";  // Custom tag text (e.g., "Pro", "Rookie", etc.)
-        public bool enablePanelCustomization = true;  // Enable panel customization
-        public bool enableSounds = false;  // Enable sound settings
         public bool enableAdminSettings = false;  // Enable admin menu (default disabled)
-        public float musicvol = 0.5f;
-        public bool warmupmusic = true;
         public bool enableColor = false;
-        public bool enableRichText = true;  // Enable rich text in name tags
         public string colorHex = "#FFFFFF";
-        
+
         // Legacy compatibility (can be removed in future)
         public bool enableDonor { get => enableTagCustomization; set => enableTagCustomization = value; }
-        public float panelAlpha = 1f;
-        public float _panelHueSlider = 0f;
-        public float _panelSaturationSlider = 0f;
-        public float _panelBrightnessSlider = 0.20f;
 
-        public bool enableChatRichText = true;  // Enable rich text in chat messages (default on)
-        public bool enableEmojiPicker = true;   // Right-click the chat box for an emoji/kaomoji picker (default on)
-        public bool disableArenaVisuals = false;  // Disable arena/stadium visuals completely (default off)
-        public bool disableArenaProps = false;    // Disable 3D props/meshes (default off - enabled)
-        public bool disableArenaLights = false;   // Disable arena lights (default off - enabled)
-        public bool disableArenaSkybox = false;   // Disable custom skybox (default off - enabled)
-        public bool disableArenaParticles = false; // Disable particle effects (default off - enabled)
-        public float arenaAudioVolume = 0.9f;     // Arena ambient audio volume (0-1, default 0.9)
-        
         // Scoreboard/Scorebug customization settings
         public bool enableRecentPlayers = true;  // Show Recent 50 players section (default on)
         public bool enableLiveLogging = true;  // Enable live logging functionality (default on)
-        
-        // Mention sound settings
-        public bool mentionSoundEnabled = true;  // Enable @mention ping sound (default on)
-        public float mentionSoundVolume = 0.5f;  // Mention sound volume (0-1, default 0.8)
-        public string selectedMentionSound = "MentionPingDefault.mp3";  // Selected ping sound file
-        
+
         // Debug settings
         public bool enableDebugLogging = false;  // Enable debug logging (default off)
 

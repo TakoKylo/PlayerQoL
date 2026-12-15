@@ -20,16 +20,15 @@ namespace PoncePuck.Keybinds
         // In B310, SettingsManager is a static class (no instance needed)
         private static Type _cachedSettingsManagerType;
 
-        // ---------- role probe cache ----------
-        private bool _cachedIsGoalie;
-        private HockeyPosition _cachedPosition = HockeyPosition.None;
-        private UnityEngine.Object _cachedPlayerObj;
-        
-        // Position settings tracking
+        // Position settings tracking: the position whose settings are live, and the position the
+        // game currently reports plus when it started reporting it (see RefreshSuppression).
         private HockeyPosition _lastAppliedPosition = HockeyPosition.None;
-        
-        // Base settings - stored once at startup from your actual game settings
-        private bool _hasBaseSettings;
+        private HockeyPosition _seenPosition = HockeyPosition.None;
+        private float _seenSince;
+        private const float PositionSettleSeconds = 0.5f;
+
+        // Base settings: the player's own values, re-read from the live settings each time the
+        // position changes while nothing is overridden.
         private float _baseFOV = 90f, _baseCameraAngle = 30f, _baseStickSens = 0.2f, _baseLookSens = 0.2f;
         private float _baseChatOpacity = 1f, _baseChatScale = 1f;
         private float _baseMinimapOpacity = 1f, _baseMinimapBgOpacity = 0.5f;
@@ -95,8 +94,6 @@ namespace PoncePuck.Keybinds
             try
             {
                 if (message.Player == null || !message.Player.IsLocalPlayer) return;
-                // Clear cache so we re-read position
-                _cachedPlayerObj = null;
                 RefreshSuppression();
             }
             catch (Exception ex) { DebugLog($"[PPKB] OnPlayerRoleChanged error: {ex.Message}"); }
@@ -107,19 +104,13 @@ namespace PoncePuck.Keybinds
             try
             {
                 if (message.Player == null || !message.Player.IsLocalPlayer) return;
-                // Clear cache so we re-read position
-                _cachedPlayerObj = null;
                 RefreshSuppression();
             }
             catch (Exception ex) { DebugLog($"[PPKB] OnPlayerPositionChanged error: {ex.Message}"); }
         }
-        
-        // NOTE: do NOT add a periodic GetCurrentPosition() poll here as a "safety net" for the
-        // events. It was tried and it thrashes: GetCurrentPosition returns HockeyPosition.None both
-        // when the player genuinely has no position AND when its throttled player scan transiently
-        // finds nothing, so polling it turns every scan miss into a fake position change. The result
-        // is a ~1Hz Center -> None -> Center loop that restores base settings and re-applies the
-        // override forever. Position changes are event-driven on purpose.
+
+        // The events above only make the change show up sooner: Update also calls
+        // RefreshSuppression every frame, which is what commits a change once it has settled.
 
         private void UnhookPositionChangeEvents()
         {
@@ -135,218 +126,74 @@ namespace PoncePuck.Keybinds
         }
 
 
-        // ---------- reflection cache for Player ----------
-        private static Type _tPlayer;
-        private static PropertyInfo _piIsOwner, _piIsLocal, _piRole, _piRoleValue;
+        // ---------- local player's position ----------
 
-        private void ResolvePlayerReflection()
-        {
-            if (_tPlayer != null) return;
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                try
-                {
-                    _tPlayer = asm.GetType("Player", false) ?? asm.GetTypes().FirstOrDefault(x => x.Name == "Player");
-                    if (_tPlayer != null) break;
-                }
-                catch { }
-            }
-            if (_tPlayer == null) return;
-
-            _piIsOwner = _tPlayer.GetProperty("IsOwner", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            _piIsLocal = _tPlayer.GetProperty("IsLocalPlayer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-            var fiRole = _tPlayer.GetField("Role", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            _piRole = _tPlayer.GetProperty("Role", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (fiRole != null)
-            {
-                var roleType = fiRole.FieldType;
-                _piRoleValue = roleType?.GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            }
-        }
-
-        private bool IsLocalOrOwner(object p)
-        {
-            try
-            {
-                if (_piIsOwner != null && (bool)(_piIsOwner.GetValue(p, null) ?? false)) return true;
-                if (_piIsLocal != null && (bool)(_piIsLocal.GetValue(p, null) ?? false)) return true;
-            }
-            catch { }
-            return false;
-        }
-
-        private bool TryReadRole(object p, out bool isGoalie)
-        {
-            isGoalie = false;
-            try
-            {
-                object role = null;
-                if (_piRole != null) role = _piRole.GetValue(p, null);
-                if (role == null)
-                {
-                    var fiRole = _tPlayer.GetField("Role", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (fiRole != null) role = fiRole.GetValue(p);
-                    if (role != null && _piRoleValue != null) role = _piRoleValue.GetValue(role, null);
-                }
-                var name = role?.ToString() ?? "";
-                if (name.IndexOf("Goalie", StringComparison.OrdinalIgnoreCase) >= 0) { isGoalie = true; return true; }
-                if (name.IndexOf("Attack", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Skater", StringComparison.OrdinalIgnoreCase) >= 0) { isGoalie = false; return true; }
-            }
-            catch { }
-            return false;
-        }
-
-        private bool TryReadPosition(object p, out HockeyPosition position)
-        {
-            position = HockeyPosition.None;
-            try
-            {
-                // Team-first check: PlayerTeam.Spectator means the user is spectating,
-                // even if they previously had a PlayerPosition assigned.
-                var piTeam = _tPlayer.GetProperty("Team", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (piTeam != null)
-                {
-                    var teamVal = piTeam.GetValue(p, null);
-                    if (teamVal != null && string.Equals(teamVal.ToString(), "Spectator", StringComparison.OrdinalIgnoreCase))
-                    {
-                        position = HockeyPosition.Spectator;
-                        return true;
-                    }
-                }
-
-                // First, try to read PlayerPosition.Name for specific position (LW, C, RW, LD, RD, G)
-                var fiPlayerPosition = _tPlayer.GetField("PlayerPosition", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (fiPlayerPosition != null)
-                {
-                    var playerPosition = fiPlayerPosition.GetValue(p);
-                    if (playerPosition != null)
-                    {
-                        var tPlayerPosition = playerPosition.GetType();
-                        var fiName = tPlayerPosition.GetField("Name", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                        if (fiName != null)
-                        {
-                            var posName = fiName.GetValue(playerPosition)?.ToString() ?? "";
-                            if (!string.IsNullOrEmpty(posName))
-                            {
-                                // Check for specific positions by name
-                                if (posName.Equals("G", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("Goalie", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.Goalie; return true; }
-                                if (posName.Equals("LW", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("LeftWing", StringComparison.OrdinalIgnoreCase) >= 0 || posName.IndexOf("Left Wing", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.LeftWing; return true; }
-                                if (posName.Equals("RW", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("RightWing", StringComparison.OrdinalIgnoreCase) >= 0 || posName.IndexOf("Right Wing", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.RightWing; return true; }
-                                if (posName.Equals("C", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("Center", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.Center; return true; }
-                                if (posName.Equals("LD", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("LeftDefense", StringComparison.OrdinalIgnoreCase) >= 0 || posName.IndexOf("Left Defense", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.LeftDefense; return true; }
-                                if (posName.Equals("RD", StringComparison.OrdinalIgnoreCase) || posName.IndexOf("RightDefense", StringComparison.OrdinalIgnoreCase) >= 0 || posName.IndexOf("Right Defense", StringComparison.OrdinalIgnoreCase) >= 0) 
-                                { position = HockeyPosition.RightDefense; return true; }
-                            }
-                        }
-                    }
-                }
-                
-                // Fallback: read Role enum (only gives Attacker/Goalie)
-                object role = null;
-                if (_piRole != null) role = _piRole.GetValue(p, null);
-                if (role == null)
-                {
-                    var fiRole = _tPlayer.GetField("Role", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (fiRole != null) role = fiRole.GetValue(p);
-                    if (role != null && _piRoleValue != null) role = _piRoleValue.GetValue(role, null);
-                }
-                var roleName = role?.ToString() ?? "";
-                
-                // Role enum only has Goalie/Attacker, so we can only detect goalie here
-                if (roleName.IndexOf("Goalie", StringComparison.OrdinalIgnoreCase) >= 0) 
-                { position = HockeyPosition.Goalie; return true; }
-            }
-            catch { }
-            return false;
-        }
-
-        // PERFORMANCE: Cache player scan results to avoid expensive FindObjectsOfTypeAll
-        private static float _nextPlayerScanTime;
-        private const float PLAYER_SCAN_INTERVAL = 0.5f; // Scan every 0.5 seconds for faster position detection
-        
+        /// <summary>
+        /// The local player's position, read straight from the game every time (no cache): the
+        /// game sets Player.PlayerPosition itself when a position is claimed or released. The old
+        /// reflection probe kept a stale "last known" position whenever a read missed, and fell back
+        /// to the player's role, which still says Goalie after leaving the net, so it reported
+        /// positions the player had already left.
+        /// </summary>
         private HockeyPosition GetCurrentPosition()
         {
             try
             {
-                ResolvePlayerReflection();
-                if (_tPlayer == null) { return HockeyPosition.None; }
-
-                // Try cached player first (fast path)
-                if (_cachedPlayerObj != null)
-                {
-                    if (TryReadPosition(_cachedPlayerObj, out HockeyPosition pos))
-                    {
-                        _cachedPosition = pos; 
-                        _cachedIsGoalie = (pos == HockeyPosition.Goalie);
-                        return pos;
-                    }
-                    _cachedPlayerObj = null; // fell through, re-scan below
-                }
-
-                // B1572: the game tracks the local player itself - no scene scan needed.
-                var registryPlayer = PoncePuck.Compat.Game.LocalPlayer;
-                if (registryPlayer != null && TryReadPosition(registryPlayer, out HockeyPosition registryPos))
-                {
-                    _cachedPlayerObj = registryPlayer;
-                    _cachedPosition = registryPos;
-                    _cachedIsGoalie = (registryPos == HockeyPosition.Goalie);
-                    return registryPos;
-                }
-
-                // PERFORMANCE: Throttle expensive player scan
-                float now = Time.unscaledTime;
-                if (now < _nextPlayerScanTime)
-                {
-                    return _cachedPosition; // Return last known position
-                }
-                _nextPlayerScanTime = now + PLAYER_SCAN_INTERVAL;
-
-                // Scan for local player using FindObjectsByType (faster than Resources.FindObjectsOfTypeAll)
-                var players = UnityEngine.Object.FindObjectsByType(_tPlayer, FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-                foreach (var p in players)
-                {
-                    if (!IsLocalOrOwner(p)) continue;
-                    if (TryReadPosition(p, out HockeyPosition pos))
-                    {
-                        _cachedPlayerObj = p;
-                        _cachedPosition = pos;
-                        _cachedIsGoalie = (pos == HockeyPosition.Goalie);
-                        return pos;
-                    }
-                }
+                var player = PoncePuck.Compat.Game.LocalPlayer;
+                if (player == null) return HockeyPosition.None;
+                if (player.Team == PlayerTeam.Spectator) return HockeyPosition.Spectator;
+                var claimed = player.PlayerPosition;
+                return claimed != null ? PositionFromName(claimed.Name) : HockeyPosition.None;
             }
-            catch (Exception ex) { DebugLog($"[PPKB] GetCurrentPosition error: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                DebugLog($"[PPKB] GetCurrentPosition error: {ex.Message}");
+                return HockeyPosition.None;
+            }
+        }
 
+        /// <summary>The game's position names: "LW", "C", "RW", "LD", "RD", "G" (long forms accepted too).</summary>
+        private static HockeyPosition PositionFromName(string name)
+        {
+            name = (name ?? "").Replace(" ", "");
+            if (name.Length == 0) return HockeyPosition.None;
+            if (name.Equals("G", StringComparison.OrdinalIgnoreCase) || name.IndexOf("Goalie", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.Goalie;
+            if (name.Equals("LW", StringComparison.OrdinalIgnoreCase) || name.IndexOf("LeftWing", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.LeftWing;
+            if (name.Equals("RW", StringComparison.OrdinalIgnoreCase) || name.IndexOf("RightWing", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.RightWing;
+            if (name.Equals("C", StringComparison.OrdinalIgnoreCase) || name.IndexOf("Center", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.Center;
+            if (name.Equals("LD", StringComparison.OrdinalIgnoreCase) || name.IndexOf("LeftDefense", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.LeftDefense;
+            if (name.Equals("RD", StringComparison.OrdinalIgnoreCase) || name.IndexOf("RightDefense", StringComparison.OrdinalIgnoreCase) >= 0) return HockeyPosition.RightDefense;
             return HockeyPosition.None;
         }
 
-        private bool IsGoalieNow()
+        private bool HasPositionOverrides(HockeyPosition position)
         {
-            var pos = GetCurrentPosition();
-            return pos == HockeyPosition.Goalie;
+            return position != HockeyPosition.None && _cmd != null && _cmd.positionSettings != null &&
+                   _cmd.positionSettings.Exists(e => e.position == position);
         }
 
-        // Force re-apply position settings for the current position (called when settings are modified)
+        private bool AnyOverrideApplied
+        {
+            get
+            {
+                return _appliedFOV || _appliedCameraAngle || _appliedHandedness || _appliedStickSens || _appliedLookSens ||
+                       _appliedChatOpacity || _appliedChatScale ||
+                       _appliedMinimapOpacity || _appliedMinimapBgOpacity || _appliedMinimapHPos || _appliedMinimapVPos || _appliedMinimapScale;
+            }
+        }
+
+        // Re-apply the live position's settings (called after the panel saves, in case they changed).
         public void ReapplyCurrentPositionSettings()
         {
             try
             {
-                var position = GetCurrentPosition();
+                var position = _lastAppliedPosition;
                 if (position == HockeyPosition.None) return;
-                
-                bool hasOverrides = _cmd != null && _cmd.positionSettings != null && 
-                    _cmd.positionSettings.Exists(e => e.position == position);
-                
-                if (hasOverrides)
-                {
-                    ApplyPositionSettings(position);
-                }
+
+                // Start from the player's own values so a setting taken out of this position's
+                // list doesn't stay overridden, then put the position's current list on top.
+                if (AnyOverrideApplied) RestoreOverriddenSettings();
+                if (HasPositionOverrides(position)) ApplyPositionSettings(position);
             }
             catch (Exception ex)
             {
@@ -354,66 +201,52 @@ namespace PoncePuck.Keybinds
             }
         }
 
-        // ---------- suppression computation + application ----------
+        // ---------- position changes ----------
+        //
+        // Called every frame from Update (and right away from the game's position / game-state
+        // events). A new position only takes effect once the game has reported it for
+        // PositionSettleSeconds: when the game re-claims a position (respawns, phase changes) it
+        // passes through "no position" for a moment, and switching on those blips restored the
+        // player's settings and re-applied the override each time. The wait also gives the game
+        // time to finish spawning before the position's settings go on.
+        //
+        // Switching is one step, done in order: put back whatever is overridden (whichever
+        // position set it), re-read the player's own values, then apply the new position's list.
+        // The previous version applied on a 0.5s timer that was never cancelled, so a quick
+        // goalie -> skater change could restore first and then apply the goalie settings late.
         private void RefreshSuppression()
         {
-            // Get current position
-            var position = GetCurrentPosition();
-            bool goalie = (position == HockeyPosition.Goalie);
-
-            // Hook keyboard event for ESC key blocking
             HookKeyboardEvent(true);
-            
-            // Handle position changes (including changing TO None when disconnecting)
-            if (_lastAppliedPosition != position)
+
+            var position = GetCurrentPosition();
+            float now = Time.unscaledTime;
+            if (position != _seenPosition)
             {
-                HockeyPosition previousPosition = _lastAppliedPosition;
-                Debug.Log($"[PPKB] Position changed: {previousPosition} -> {position}");
-                
-                // Load base settings once (from PlayerPrefs - your actual saved game settings)
-                LoadBaseSettingsFromConfig();
-                
-                // Check if PREVIOUS position had overrides (we need to restore when LEAVING)
-                bool previousHadOverrides = previousPosition != HockeyPosition.None && 
-                    _cmd != null && _cmd.positionSettings != null && 
-                    _cmd.positionSettings.Exists(e => e.position == previousPosition);
-                
-                // Check if NEW position has overrides
-                bool newHasOverrides = position != HockeyPosition.None &&
-                    _cmd != null && _cmd.positionSettings != null && 
-                    _cmd.positionSettings.Exists(e => e.position == position);
-                
-                // Restore base settings when LEAVING a position that had overrides
-                bool anyApplied = _appliedFOV || _appliedCameraAngle || _appliedHandedness || _appliedStickSens || _appliedLookSens ||
-                                  _appliedChatOpacity || _appliedChatScale || 
-                                  _appliedMinimapOpacity || _appliedMinimapBgOpacity || _appliedMinimapHPos || _appliedMinimapVPos || _appliedMinimapScale;
-                if (previousHadOverrides && anyApplied)
-                {
-                    Debug.Log($"[PPKB] Restoring base settings (previous position {previousPosition} had overrides, now at {position})");
-                    RestoreOverriddenSettings();
-                }
-                
-                // Update last applied position BEFORE applying new settings
-                _lastAppliedPosition = position;
-                
-                // Apply new position's settings if it has any (with a small delay for game to stabilize)
-                if (newHasOverrides)
-                {
-                    StartCoroutine(ApplyPositionSettingsDelayed(position, 0.5f));
-                }
+                _seenPosition = position;
+                _seenSince = now;
             }
+
+            if (position == _lastAppliedPosition) return;
+            if (now - _seenSince < PositionSettleSeconds) return;
+
+            CommitPosition(position);
         }
-        
-        private System.Collections.IEnumerator ApplyPositionSettingsDelayed(HockeyPosition position, float delay)
+
+        private void CommitPosition(HockeyPosition position)
         {
-            yield return new WaitForSeconds(delay);
-            
-            // Re-check that we're still in this position
-            var currentPos = GetCurrentPosition();
-            if (currentPos == position)
+            Debug.Log($"[PPKB] Position changed: {_lastAppliedPosition} -> {position}");
+
+            if (AnyOverrideApplied)
             {
-                ApplyPositionSettings(position);
+                Debug.Log($"[PPKB] Restoring base settings (leaving {_lastAppliedPosition})");
+                RestoreOverriddenSettings();
             }
+
+            // Nothing is overridden now, so the live settings are the player's own.
+            LoadBaseSettingsFromConfig();
+
+            _lastAppliedPosition = position;
+            if (HasPositionOverrides(position)) ApplyPositionSettings(position);
         }
 
         // ---------- low-level Q/E dive suppression + ESC blocking ----------
@@ -496,11 +329,13 @@ namespace PoncePuck.Keybinds
         }
         
         // ---------- Position-specific settings application ----------
-        // Capture current game settings as base values to restore later
+        // Capture the player's own settings as the values to restore later. Only while nothing is
+        // overridden (then the live settings ARE the player's own), so a change made in the game's
+        // SETTINGS since the last position switch is kept instead of being undone on the next restore.
         private void LoadBaseSettingsFromConfig()
         {
-            if (_hasBaseSettings) return;
-            
+            if (AnyOverrideApplied) return;
+
             try
             {
                 // Capture current game settings as base values
@@ -518,8 +353,6 @@ namespace PoncePuck.Keybinds
                 _baseMinimapHPos = GetCurrentMinimapHorizontalPosition();
                 _baseMinimapVPos = GetCurrentMinimapVerticalPosition();
                 _baseMinimapScale = GetCurrentMinimapScale();
-                
-                _hasBaseSettings = true;
             }
             catch (Exception ex)
             {
@@ -785,8 +618,8 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                // Only restore if we're currently playing this position
-                var currentPos = GetCurrentPosition();
+                // Only restore if this position's settings are the live ones
+                var currentPos = _lastAppliedPosition;
                 if (currentPos != position)
                 {
                     Debug.Log($"[PPKB] Not restoring {settingType} - not currently playing {position} (current: {currentPos})");
@@ -850,7 +683,7 @@ namespace PoncePuck.Keybinds
                 if (PlayerPrefs.HasKey("fov"))
                 {
                     float prefsFov = PlayerPrefs.GetFloat("fov");
-                    Debug.Log($"[PPKB] Read FOV from PlayerPrefs: {prefsFov}");
+                    DebugLog($"[PPKB] Read FOV from PlayerPrefs: {prefsFov}");
                     if (prefsFov > 0) return prefsFov;
                 }
                 
@@ -884,7 +717,7 @@ namespace PoncePuck.Keybinds
                 if (PlayerPrefs.HasKey("cameraAngle"))
                 {
                     float prefsAngle = PlayerPrefs.GetFloat("cameraAngle");
-                    Debug.Log($"[PPKB] Read CameraAngle from PlayerPrefs: {prefsAngle}");
+                    DebugLog($"[PPKB] Read CameraAngle from PlayerPrefs: {prefsAngle}");
                     if (prefsAngle >= 0) return prefsAngle;
                 }
                 
@@ -920,7 +753,7 @@ namespace PoncePuck.Keybinds
                 if (current != PlayerHandedness.None)
                 {
                     string hand = current.ToString();
-                    Debug.Log($"[PPKB] Read Handedness from SettingsManager: {hand}");
+                    DebugLog($"[PPKB] Read Handedness from SettingsManager: {hand}");
                     return hand;
                 }
             }
@@ -936,7 +769,7 @@ namespace PoncePuck.Keybinds
                 if (PlayerPrefs.HasKey("globalStickSensitivity"))
                 {
                     float prefsSens = PlayerPrefs.GetFloat("globalStickSensitivity");
-                    Debug.Log($"[PPKB] Read StickSensitivity from PlayerPrefs: {prefsSens}");
+                    DebugLog($"[PPKB] Read StickSensitivity from PlayerPrefs: {prefsSens}");
                     if (prefsSens >= 0) return prefsSens;
                 }
                 
@@ -969,7 +802,7 @@ namespace PoncePuck.Keybinds
                 if (PlayerPrefs.HasKey("lookSensitivity"))
                 {
                     float prefsSens = PlayerPrefs.GetFloat("lookSensitivity");
-                    Debug.Log($"[PPKB] Read LookSensitivity from PlayerPrefs: {prefsSens}");
+                    DebugLog($"[PPKB] Read LookSensitivity from PlayerPrefs: {prefsSens}");
                     if (prefsSens >= 0) return prefsSens;
                 }
                 

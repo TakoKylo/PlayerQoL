@@ -1,132 +1,153 @@
-// Chord capture overlay & routine
+// Chord capture: the game's key-rebind popup, driven by our chord routine
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
+using UnityEngine.UIElements;
 using UITK = UnityEngine.UIElements;
-using System.Linq;
+using PUI = global::UI;
 
 namespace PoncePuck.Keybinds
 {
     public sealed partial class KeybindRunner
     {
-        private UITK.VisualElement _captureOverlay;
-        private UITK.Label _captureLabel;
         private Action<string> _onChordCaptured;
         private bool _isCapturing;
         private bool _panelHiddenForCapture;
 
-        private void EnsureCaptureOverlay(UITK.VisualElement root)
-        {
-            var host = (root as UITK.VisualElement) ?? DocRoot ?? _lastRoot;
-            if (host == null) return;
+        // ---------------- the game's key-rebind popup ----------------
+        //
+        // The game asks for a key in a popup (UIPopups with its "keyBindRebind" template: prompt,
+        // keycaps, confirm bar and "Press ESC to cancel"). UIPopups.ShowPopup / HidePopup are
+        // private, so they are reached by reflection; the content is our own BasePopupContent over
+        // the game's template, fed by the chord routine below instead of the game's rebinder.
 
-            // If we already have an overlay, keep it but ensure it's attached to the active host.
-            if (_captureOverlay != null)
+        private const string CapturePopupName = "ppkbChordCapture";
+        private const BindingFlags PopupFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+        private static readonly MethodInfo ShowPopupMethod = typeof(UIPopups).GetMethod("ShowPopup", PopupFlags);
+        private static readonly MethodInfo HidePopupMethod = typeof(UIPopups).GetMethod("HidePopup", PopupFlags);
+        private static readonly FieldInfo RebindAssetField = typeof(UIPopups).GetField("keyBindRebindContentAsset", PopupFlags);
+
+        private ChordCapturePopup _capturePopup;
+
+        private sealed class ChordCapturePopup : BasePopupContent
+        {
+            private UITK.Label _prompt;
+            private PUI.ControlText _keys;
+
+            public ChordCapturePopup(UITK.VisualTreeAsset asset) : base(asset) { }
+
+            public override void Initialize()
             {
-                if (_captureOverlay.parent != host)
-                {
-                    _captureOverlay.RemoveFromHierarchy();
-                    host.Add(_captureOverlay);
-                    AttachLast(host, _captureOverlay);
-                }
-                _captureOverlay.BringToFront();
-                return;
+                base.Initialize();
+                _prompt = VisualElement.Q<UITK.Label>("PromptLabel");
+                _keys = VisualElement.Q<PUI.ControlText>("KeysText");
+                // The game's bar counts down a timed confirm; ours confirms on release.
+                var bar = VisualElement.Q("ConfirmBar");
+                if (bar != null) bar.style.display = DisplayStyle.None;
+                Show("Press a key or a key combination", null);
             }
 
-            _captureOverlay = new UITK.VisualElement();
-            _captureOverlay.style.position = UITK.Position.Absolute;
-            _captureOverlay.style.left = 0; _captureOverlay.style.right = 0;
-            _captureOverlay.style.top = 0; _captureOverlay.style.bottom = 0;
-            _captureOverlay.style.backgroundColor = new Color(0.1f, 0.1f, 0.15f, 0.95f); // Dark blue-gray like base game
-            _captureOverlay.style.display = UITK.DisplayStyle.None;
-            _captureOverlay.style.flexShrink = 0; // Prevent flexing
-            _captureOverlay.style.flexGrow = 0;   // Prevent flexing
-            _captureOverlay.pickingMode = UITK.PickingMode.Position;
-            ForceUIFont(_captureOverlay);
-
-            // Container for centered content
-            var centerContainer = new UITK.VisualElement();
-            centerContainer.style.position = UITK.Position.Absolute;
-            centerContainer.style.left = new UITK.Length(50, UITK.LengthUnit.Percent);
-            centerContainer.style.top = new UITK.Length(50, UITK.LengthUnit.Percent);
-            centerContainer.style.translate = new UITK.Translate(
-                new UITK.Length(-50, UITK.LengthUnit.Percent),
-                new UITK.Length(-50, UITK.LengthUnit.Percent), 0);
-            centerContainer.style.alignItems = UITK.Align.Center;
-            centerContainer.style.justifyContent = UITK.Justify.Center;
-            centerContainer.style.flexDirection = UITK.FlexDirection.Column;
-            centerContainer.style.flexShrink = 0; // Prevent flexing
-            centerContainer.style.flexGrow = 0;   // Prevent flexing
-
-            // Main title (like base game)
-            var title = new UITK.Label("KEY REBIND");
-            title.style.fontSize = 72;
-            title.style.color = Color.white;
-            title.style.unityFontStyleAndWeight = FontStyle.Bold;
-            title.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
-            title.style.marginBottom = 32;
-            title.style.flexShrink = 0; // Prevent flexing
-            ForceUIFont(title);
-            centerContainer.Add(title);
-
-            // Instruction text
-            _captureLabel = new UITK.Label("Press a key or combination of keys to rebind.");
-            _captureLabel.style.fontSize = 24;
-            _captureLabel.style.color = new Color(0.9f, 0.9f, 0.9f, 1f);
-            _captureLabel.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
-            _captureLabel.style.whiteSpace = UITK.WhiteSpace.Normal;
-            _captureLabel.style.maxWidth = 600;
-            _captureLabel.style.flexShrink = 0; // Prevent flexing
-            ForceUIFont(_captureLabel);
-            centerContainer.Add(_captureLabel);
-
-            _captureOverlay.Add(centerContainer);
-            host.Add(_captureOverlay);
-            AttachLast(host, _captureOverlay);
-
-            _captureOverlay.BringToFront();
+            /// <summary>Prompt line, and the keys held so far as ControlText markup (null hides them).</summary>
+            public void Show(string prompt, string keys)
+            {
+                if (_prompt != null) _prompt.text = prompt;
+                if (_keys != null)
+                {
+                    _keys.Text = keys ?? "";
+                    _keys.style.display = string.IsNullOrEmpty(keys) ? DisplayStyle.None : DisplayStyle.Flex;
+                }
+            }
         }
 
-        private void StartChordCapture(string prompt, Action<string> onCaptured)
+        private bool ShowCapturePopup(string title)
         {
-            _onChordCaptured = onCaptured;
-            _isCapturing = true;
-
-            var attachRoot = (_blockScope as UITK.VisualElement) ?? ChooseAttachRoot();
-            EnsureCaptureOverlay(attachRoot);
-
-            if (_captureOverlay == null)
+            try
             {
-                // Do not hide the panel if capture overlay could not be created.
-                Debug.LogWarning("[PPKB] Capture overlay was not created; aborting bind capture.");
-                _isCapturing = false;
-                _onChordCaptured = null;
+                var popups = PoncePuck.Compat.Game.View<UIPopups>();
+                var asset = popups != null && RebindAssetField != null
+                    ? RebindAssetField.GetValue(popups) as UITK.VisualTreeAsset : null;
+                if (asset == null || ShowPopupMethod == null) return false;
+
+                HideCapturePopup();
+                _capturePopup = new ChordCapturePopup(asset);
+                // ShowPopup(name, title, content, showOkButton, showCloseButton, data, showBackdrop, showSpinner, showDontShowAgain)
+                ShowPopupMethod.Invoke(popups, new object[] { CapturePopupName, title, _capturePopup, false, false, null, false, false, false });
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[PPKB] Could not open the game's rebind popup: " + (e.InnerException ?? e).Message);
+                _capturePopup = null;
+                return false;
+            }
+        }
+
+        private void HideCapturePopup()
+        {
+            _capturePopup = null;
+            try
+            {
+                var popups = PoncePuck.Compat.Game.View<UIPopups>();
+                if (popups != null && HidePopupMethod != null)
+                    HidePopupMethod.Invoke(popups, new object[] { CapturePopupName });
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Could not close the rebind popup: " + (e.InnerException ?? e).Message); }
+        }
+
+        /// <summary>A chord spec ("Ctrl+K") as ControlText markup, so the game draws it as keycaps / mouse glyphs.</summary>
+        private static string ChordGlyphText(string spec)
+        {
+            KeyChord kc;
+            return TryParseChord(spec, out kc) ? ChordGlyphText(kc) : (spec ?? "");
+        }
+
+        private static string ChordGlyphText(KeyChord kc)
+        {
+            var paths = new List<string>();
+            if (kc.Ctrl) paths.Add("<Keyboard>/ctrl");
+            if (kc.Shift) paths.Add("<Keyboard>/shift");
+            if (kc.Alt) paths.Add("<Keyboard>/alt");
+            if (kc.Keys != null)
+            {
+                foreach (var k in kc.Keys)
+                {
+                    string path;
+                    if (TryGetInputPath(k, out path)) paths.Add(path);
+                }
+            }
+            return PUI.ControlText.FormatControls(paths);
+        }
+
+        // ---------------- capture ----------------
+
+        private void StartChordCapture(string title, Action<string> onCaptured)
+        {
+            if (!ShowCapturePopup(title))
+            {
+                Debug.LogWarning("[PPKB] Rebind popup is not available; aborting bind capture.");
                 return;
             }
 
+            _onChordCaptured = onCaptured;
+            _isCapturing = true;
             HidePanelDuringCapture(true);
             ForceCleanupUI();
-            // Note: Menu buttons already hidden by ModMenuHub
-
-            if (_captureLabel != null) _captureLabel.text = "Press a key or combination of modifier + key to rebind.";
-            _captureOverlay.style.display = UITK.DisplayStyle.Flex;
-            _captureOverlay.BringToFront();
+            // Note: menu buttons are already hidden while the panel is open
             StartCoroutine(CaptureChordRoutine());
         }
 
         private void CancelChordCapture()
         {
             _isCapturing = false;
-            if (_captureOverlay != null) _captureOverlay.style.display = UITK.DisplayStyle.None;
+            HideCapturePopup();
             HidePanelDuringCapture(false); // Restore panel visibility
             _onChordCaptured = null;
-            
+
             // Keep the panel state active - don't call ForceCleanupUI()
             // Ensure cursor stays visible and mouse active (the panel is coming back)
             PoncePuck.Compat.MouseCapture.Hold(PanelCaptureToken);
-            
-            // Buttons remain hidden - UpdateButtonVisibility will handle showing them when appropriate
         }
 
         private static bool IsModifier(KeyCode k) =>
@@ -156,34 +177,10 @@ namespace PoncePuck.Keybinds
             return new KeyChord { Keys = keys.ToArray(), Ctrl = ctrl, Shift = shift, Alt = alt };
         }
 
-        private static string KeyChordToSpec(KeyChord kc)
-        {
-            var sb = new System.Text.StringBuilder();
-            if (kc.Ctrl) sb.Append("Ctrl+");
-            if (kc.Shift) sb.Append("Shift+");
-            if (kc.Alt) sb.Append("Alt+");
-            if (kc.Keys != null && kc.Keys.Length > 0)
-                sb.Append(string.Join("+", kc.Keys.Select(k => GetFriendlyKeyName(k))));
-            return sb.ToString();
-        }
-        
-        private static string GetFriendlyKeyName(KeyCode k)
-        {
-            switch (k)
-            {
-                case KeyCode.Mouse0: return "LMB";
-                case KeyCode.Mouse1: return "RMB";
-                case KeyCode.Mouse2: return "MMB";
-                case KeyCode.Mouse3: return "MB4";
-                case KeyCode.Mouse4: return "MB5";
-                default: return k.ToString();
-            }
-        }
-
         private IEnumerator CaptureChordRoutine()
         {
-            // Keep the mouse free for the capture overlay (released by Update once neither the
-            // panel nor a capture is showing).
+            // Keep the mouse free while capturing (released by Update once neither the panel nor
+            // a capture is showing).
             PoncePuck.Compat.MouseCapture.Hold(PanelCaptureToken);
 
             var kb = UnityEngine.InputSystem.Keyboard.current;
@@ -227,7 +224,6 @@ namespace PoncePuck.Keybinds
                     {
                         started = true;
                         windowEnd = Time.unscaledTime + 1.0f;
-                        if (_captureLabel != null) _captureLabel.text = "Release keys to confirm binding...";
                     }
                 }
                 else
@@ -240,7 +236,7 @@ namespace PoncePuck.Keybinds
                         if (w > bestWeight)
                         {
                             best = kc; bestWeight = w; lastBestAt = Time.unscaledTime;
-                            if (_captureLabel != null) _captureLabel.text = KeyChordToSpec(kc) + " - Release to confirm";
+                            _capturePopup?.Show("Release to confirm, or add another key", ChordGlyphText(kc));
                         }
                     }
 
@@ -248,9 +244,9 @@ namespace PoncePuck.Keybinds
 
                     if (bestWeight >= 0 && (allReleased || Time.unscaledTime >= windowEnd || Time.unscaledTime - lastBestAt > 0.15f))
                     {
-                        _onChordCaptured?.Invoke(KeyChordToSpec(best));
+                        _onChordCaptured?.Invoke(best.ToString());
                         _isCapturing = false;
-                        if (_captureOverlay != null) _captureOverlay.style.display = UITK.DisplayStyle.None;
+                        HideCapturePopup();
                         HidePanelDuringCapture(false);
                         yield break;
                     }
@@ -283,18 +279,16 @@ namespace PoncePuck.Keybinds
             }
         }
 
-       private void ForceCleanupUI()
-            {
-                var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
-                if (root == null) return;
+        private void ForceCleanupUI()
+        {
+            var root = _blockScope ?? GetAttachRoot(DocRoot ?? _lastRoot);
+            if (root == null) return;
 
-                // ensure overlays are hidden
-                if (_captureOverlay != null) _captureOverlay.style.display = UITK.DisplayStyle.None;
-                if (_ppkbBackdrop != null) _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
+            if (_ppkbBackdrop != null) _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
 
-                // ensure pickability is restored
-                MaskSiblingsForClicks(root, false);
-                // Note: Menu buttons managed by ModMenuHub
-            }
+            // ensure pickability is restored
+            MaskSiblingsForClicks(root, false);
+            // Note: menu buttons are restored by ClosePPKBPanel / FullClosePPKBPanel
+        }
     }
 }

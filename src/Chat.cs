@@ -284,13 +284,13 @@ private void TrySendChat(string text)
             while (t != null) { t.gameObject.SetActive(true); t = t.parent; }
         }
 
-        // Public method for other mods to use (like LocalMute)
+        // Opens chat with text typed in (used by the scoreboard SWAP / CHANGE TEAM items)
         public static bool OpenChatWithPrefill(string text)
         {
             try
             {
                 Debug.Log($"[PPKB] OpenChatWithPrefill called with text: '{text}'");
-                var instance = UnityEngine.Object.FindFirstObjectByType<KeybindRunner>(UnityEngine.FindObjectsInactive.Include);
+                var instance = UnityEngine.Object.FindAnyObjectByType<KeybindRunner>(UnityEngine.FindObjectsInactive.Include);
                 if (instance == null) 
                 {
                     Debug.LogWarning("[PPKB] KeybindRunner instance not found");
@@ -370,16 +370,5 @@ private void TrySendChat(string text)
             Debug.Log("[PPKB] All prefill methods failed");
         }
 
-        // public reload used by /ppkb reload
-        public void DoReload()
-        {
-            LoadConfigs();
-            RebuildLookups();
-            ResetInputActions();
-            ApplyGameInputRebindings();
-            SendHelloRoleAware();
-            RefreshSuppression();
-            EnsurePositionSelectHook();
-        }
     }
 }

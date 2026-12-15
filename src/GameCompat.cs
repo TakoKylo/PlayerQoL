@@ -28,7 +28,7 @@ namespace PoncePuck.Compat
             get
             {
                 if (_ui == null)
-                    _ui = UnityEngine.Object.FindFirstObjectByType<UIManager>(FindObjectsInactive.Include);
+                    _ui = UnityEngine.Object.FindAnyObjectByType<UIManager>(FindObjectsInactive.Include);
                 return _ui;
             }
         }
@@ -66,7 +66,7 @@ namespace PoncePuck.Compat
             T found = null;
             var ui = UI;
             if (ui != null) found = ui.GetComponent<T>();
-            if (found == null) found = UnityEngine.Object.FindFirstObjectByType<T>(FindObjectsInactive.Include);
+            if (found == null) found = UnityEngine.Object.FindAnyObjectByType<T>(FindObjectsInactive.Include);
             if (found != null) _views[typeof(T)] = found;
             return found;
         }
@@ -82,7 +82,7 @@ namespace PoncePuck.Compat
             get
             {
                 if (_chatManager == null)
-                    _chatManager = UnityEngine.Object.FindFirstObjectByType<ChatManager>(FindObjectsInactive.Include);
+                    _chatManager = UnityEngine.Object.FindAnyObjectByType<ChatManager>(FindObjectsInactive.Include);
                 return _chatManager;
             }
         }
@@ -103,11 +103,6 @@ namespace PoncePuck.Compat
         public static string Username(Player p)
         {
             return p != null ? (p.Username ?? string.Empty) : string.Empty;
-        }
-
-        public static string SteamIdString(Player p)
-        {
-            return p != null ? (p.SteamId ?? string.Empty) : string.Empty;
         }
 
         // ------------------------------------------------------------------ server
@@ -137,15 +132,6 @@ namespace PoncePuck.Compat
             if (string.IsNullOrEmpty(text)) return false;
             if (ChatManager == null) return false;
             EventManager.Trigger(new ChatMessageSendRequested(text, teamChat));
-            return true;
-        }
-
-        /// <summary>Add a local-only system line to the chat (never leaves this client).</summary>
-        public static bool AddLocalSystemMessage(string richText)
-        {
-            var cm = ChatManager;
-            if (cm == null || string.IsNullOrEmpty(richText)) return false;
-            cm.AddChatMessage(ChatMessage.CreateSystem(richText));
             return true;
         }
 
@@ -251,8 +237,6 @@ namespace PoncePuck.Compat
         private static readonly HashSet<string> _tokens = new HashSet<string>();
 
         public static bool IsHeld { get { return _tokens.Count > 0; } }
-
-        public static bool Holds(string token) { return _tokens.Contains(token); }
 
         public static void Hold(string token)
         {

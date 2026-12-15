@@ -308,29 +308,6 @@ namespace PoncePuck.Keybinds
             return specs.Count > 0;
         }
 
-        // single-chord helpers (kept for completeness)
-        private static bool ParsePrefillEntry(string entry, out string text, out string spec, out KeyChord chord)
-        {
-            text = null; spec = null; chord = default(KeyChord);
-            if (string.IsNullOrWhiteSpace(entry)) return false;
-            int sep = entry.LastIndexOf('|');
-            if (sep <= 0 || sep >= entry.Length - 1) return false;
-            text = entry.Substring(0, sep);
-            spec = entry.Substring(sep + 1);
-            return TryParseChord(spec, out chord);
-        }
-        private static bool ParseCommandEntry(string entry, out string cmd, out string spec, out KeyChord chord)
-        {
-            cmd = null; spec = null; chord = default(KeyChord);
-            if (string.IsNullOrWhiteSpace(entry)) return false;
-            var s = entry.Trim();
-            int sep = Math.Max(s.LastIndexOf(':'), s.LastIndexOf(' '));
-            if (sep <= 0 || sep >= s.Length - 1) return false;
-            cmd = s.Substring(0, sep).Trim();
-            spec = s.Substring(sep + 1).Trim();
-            return TryParseChord(spec, out chord);
-        }
-
         // equality helpers (case-insensitive by parsed chord)
         private static bool ListContainsSpecEquivalent(List<string> list, string spec)
         {
@@ -343,23 +320,6 @@ namespace PoncePuck.Keybinds
                 if (TryParseChord(list[i], out existing) && existing.Equals(target)) return true;
             }
             return false;
-        }
-        private static bool RemoveSpecEquivalent(List<string> list, string spec)
-        {
-            if (list == null) return false;
-            KeyChord target;
-            if (!TryParseChord(spec, out target)) return false;
-            bool removedAny = false;
-            for (int i = list.Count - 1; i >= 0; i--)
-            {
-                KeyChord existing;
-                if (TryParseChord(list[i], out existing) && existing.Equals(target))
-                {
-                    list.RemoveAt(i);
-                    removedAny = true;
-                }
-            }
-            return removedAny;
         }
 
         private static char GuessTrailingKeyChar(KeyChord kc)
