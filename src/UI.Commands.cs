@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UITK = UnityEngine.UIElements;
+using PUI = global::UI;
 
 namespace PoncePuck.Keybinds
 {
@@ -15,56 +16,48 @@ namespace PoncePuck.Keybinds
         private readonly List<CmdRow> _cmdRows = new List<CmdRow>();
         private readonly List<PrefRow> _prefRows = new List<PrefRow>();
 
+        // Both lists are game tables (like MATCH HISTORY): the column header names the list.
+        private PUI.Table _cmdTable;
+        private PUI.Table _prefTable;
+
         private UITK.VisualElement MakeCommandsTable()
         {
             var wrap = new UITK.VisualElement();
-            var head = new UITK.Label("COMMANDS & PREFILLS"); MakeReadable(head);
-            head.style.unityFontStyleAndWeight = FontStyle.Normal;
-            head.style.fontSize = 30;
-            head.style.marginBottom = 10;
-            wrap.Add(head);
+            wrap.Add(GameUI.Note("Extra commands are sent to chat when you press their keys. Prefills open chat with the text already typed in."));
 
-            var secCmdLbl = new UITK.Label("EXTRA COMMANDS"); MakeReadable(secCmdLbl);
-            secCmdLbl.style.fontSize = 24; secCmdLbl.style.opacity = 0.85f; secCmdLbl.style.marginBottom = 4;
-            wrap.Add(secCmdLbl);
-
-            _cmdRowsRoot = new UITK.VisualElement(); wrap.Add(_cmdRowsRoot);
-
-            var addCmd = new UITK.Button(() => AddCommandRow("/", new List<string>())) { text = "ADD NEW COMMAND ROW" };
-            addCmd.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
-            addCmd.style.height = 50;
+            _cmdTable = MakeChatBindTable("EXTRA COMMANDS");
+            wrap.Add(_cmdTable);
+            var addCmd = GameUI.Button("ADD COMMAND", () => AddCommandRow("/", new List<string>()));
+            addCmd.style.alignSelf = UITK.Align.FlexStart;
+            addCmd.style.marginTop = 8;
             addCmd.style.marginBottom = 22;
-            addCmd.style.paddingLeft = 8; addCmd.style.paddingRight = 8;
-            addCmd.style.backgroundColor = BtnBrightGray;
-            AddButtonFlash(addCmd);
             wrap.Add(addCmd);
 
-            var secPrefLbl = new UITK.Label("PREFILLS"); MakeReadable(secPrefLbl);
-            secPrefLbl.style.unityFontStyleAndWeight = FontStyle.Normal;
-            secPrefLbl.style.fontSize = 24;
-            secPrefLbl.style.marginTop = 4;
-            wrap.Add(secPrefLbl);
-
-            _prefRowsRoot = new UITK.VisualElement(); wrap.Add(_prefRowsRoot);
-
-            var addPref = new UITK.Button(() => AddPrefillRow("/", new List<string>())) { text = "ADD NEW PRE-FILL ROW" };
-            addPref.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
-            addPref.style.height = 50;
+            _prefTable = MakeChatBindTable("PREFILLS");
+            wrap.Add(_prefTable);
+            var addPref = GameUI.Button("ADD PREFILL", () => AddPrefillRow("/", new List<string>()));
+            addPref.style.alignSelf = UITK.Align.FlexStart;
+            addPref.style.marginTop = 8;
             addPref.style.marginBottom = 22;
-            addPref.style.paddingLeft = 8; addPref.style.paddingRight = 8;
-            addPref.style.backgroundColor = BtnBrightGray;
-            AddButtonFlash(addPref);
             wrap.Add(addPref);
 
             return wrap;
+        }
+
+        private static PUI.Table MakeChatBindTable(string title)
+        {
+            return GameUI.Table(false,
+                GameUI.Column("Text", title, grow: 1f),
+                GameUI.Column("Keys", "KEYS", grow: 1f),
+                GameUI.Column("Actions", "", fit: true));
         }
 
         private void RefreshPanelCommandFields()
         {
             _cmdRows.Clear();
             _prefRows.Clear();
-            _cmdRowsRoot?.Clear();
-            _prefRowsRoot?.Clear();
+            _cmdTable?.RowContainer.Clear();
+            _prefTable?.RowContainer.Clear();
 
             for (int i = 0; i < _cmd.extraCommands.Count; i++)
             {
@@ -81,162 +74,109 @@ namespace PoncePuck.Keybinds
 
         private void AddPrefillRow(string text, List<string> chordSpecs)
         {
+            if (_prefTable == null) return;
             var model = new PrefRow { chords = new List<string>(chordSpecs ?? new List<string>()) };
+            UITK.VisualElement row = null;
 
-            var row = new UITK.VisualElement();
-            row.style.flexDirection = UITK.FlexDirection.Row;
-            row.style.alignItems = UITK.Align.Center;
-            row.style.height = 50;
-            row.style.marginBottom = 10;
-            row.style.backgroundColor = new UITK.StyleColor(RowBg);
-            row.style.paddingLeft = 12; row.style.paddingRight = 10;
-            row.style.paddingTop = 8; row.style.paddingBottom = 8;
+            UITK.TextField field;
+            var left = MakeChatBindField(text, out field);
+            var chipsRoot = MakeChipsRoot();
+            var actions = MakeChatBindActions(
+                () => StartChordCapture(BindTitle(field.value, "BIND PREFILL"), spec => AddChord(model.chords, spec, chipsRoot)),
+                () => { GameUI.RemoveRow(_prefTable, row); _prefRows.Remove(model); });
 
-            var left = new UITK.TextField { value = text };
-            StyleTextField(left);
-            row.Add(left);
-
-            var remove = new UITK.Button(() => { row.RemoveFromHierarchy(); _prefRows.Remove(model); });
-            StyleRowButton(remove, BTN_W_RM, "REMOVE");
-            remove.style.backgroundColor = new UITK.StyleColor(ButtonBg);
-            row.Add(remove);
-
-            var chipsRoot = new UITK.VisualElement();
-            chipsRoot.style.flexDirection = UITK.FlexDirection.Row;
-            chipsRoot.style.justifyContent = UITK.Justify.FlexEnd;
-            chipsRoot.style.alignItems = UITK.Align.Center;
-            chipsRoot.style.flexGrow = 1;
-            chipsRoot.style.flexShrink = 1;
-            chipsRoot.style.minWidth = 0;
-            chipsRoot.style.marginLeft = 4;
-            chipsRoot.style.marginTop = 4;
-            chipsRoot.style.marginRight = GAP;
-            row.Add(chipsRoot);
             model.chips = chipsRoot;
+            RefreshChordChips(model.chords, chipsRoot);
 
-            var right = new UITK.VisualElement();
-            right.style.flexDirection = UITK.FlexDirection.Row;
-            right.style.alignItems = UITK.Align.Center;
-            right.style.flexShrink = 0;
-            row.Add(right);
-
-            var bind = new UITK.Button(() =>
-            {
-                StartChordCapture("Press keys for prefill", spec =>
-                {
-                    if (!SpecValid(spec)) return;
-                    if (!ListContainsSpecEquivalent(model.chords, spec))
-                    {
-                        model.chords.Add(spec);
-                        RefreshChips();
-                    }
-                });
-            });
-            StyleRowButton(bind, BTN_W, "BIND");
-            bind.style.backgroundColor = new UITK.StyleColor(ButtonBg);
-            right.Add(bind);
-
-            void RefreshChips()
-            {
-                chipsRoot.Clear();
-                for (int i = 0; i < model.chords.Count; i++)
-                {
-                    var idx = i;
-                    chipsRoot.Add(MakeChip(model.chords[i], () =>
-                    {
-                        if (idx >= 0 && idx < model.chords.Count)
-                        {
-                            model.chords.RemoveAt(idx);
-                            RefreshChips();
-                        }
-                    }));
-                }
-            }
-            RefreshChips();
-
-            model.text = left; model.row = row;
+            row = GameUI.AddRow(_prefTable, left, chipsRoot, actions);
+            model.text = field; model.row = row;
             _prefRows.Add(model);
-            _prefRowsRoot.Add(row);
         }
 
         private void AddCommandRow(string cmd, List<string> chordSpecs)
         {
+            if (_cmdTable == null) return;
             var model = new CmdRow { chords = new List<string>(chordSpecs ?? new List<string>()) };
+            UITK.VisualElement row = null;
 
-            var row = new UITK.VisualElement();
-            row.style.flexDirection = UITK.FlexDirection.Row;
-            row.style.alignItems = UITK.Align.Center;
-            row.style.height = 50;
-            row.style.marginBottom = 10;
-            row.style.backgroundColor = new UITK.StyleColor(RowBg);
-            row.style.paddingLeft = 12; row.style.paddingRight = 10;
-            row.style.paddingTop = 8; row.style.paddingBottom = 8;
+            UITK.TextField field;
+            var left = MakeChatBindField(cmd, out field);
+            var chipsRoot = MakeChipsRoot();
+            var actions = MakeChatBindActions(
+                () => StartChordCapture(BindTitle(field.value, "BIND COMMAND"), spec => AddChord(model.chords, spec, chipsRoot)),
+                () => { GameUI.RemoveRow(_cmdTable, row); _cmdRows.Remove(model); });
 
-            var left = new UITK.TextField { value = cmd };
-            StyleTextField(left);
-            row.Add(left);
+            model.chips = chipsRoot;
+            RefreshChordChips(model.chords, chipsRoot);
 
-            var remove = new UITK.Button(() => { row.RemoveFromHierarchy(); _cmdRows.Remove(model); });
-            StyleRowButton(remove, BTN_W_RM, "REMOVE");
-            remove.style.backgroundColor = new UITK.StyleColor(ButtonBg);
-            row.Add(remove);
+            row = GameUI.AddRow(_cmdTable, left, chipsRoot, actions);
+            model.text = field; model.row = row;
+            _cmdRows.Add(model);
+        }
 
+        /// <summary>The command / prefill text: the game's text field, without its panel, filling the cell.</summary>
+        private static UITK.VisualElement MakeChatBindField(string text, out UITK.TextField field)
+        {
+            var holder = GameUI.TextFieldInput(null, text, null, out field, null, false, "bare", "full");
+            holder.style.flexGrow = 1;
+            holder.style.flexShrink = 1;
+            holder.style.marginRight = 8;
+            return holder;
+        }
+
+        /// <summary>Rebind popup title: the text being bound, the way the game titles it with the action name.</summary>
+        private static string BindTitle(string text, string fallback)
+        {
+            text = (text ?? "").Trim();
+            return text.Length == 0 ? fallback : text.ToUpperInvariant();
+        }
+
+        private static UITK.VisualElement MakeChipsRoot()
+        {
             var chipsRoot = new UITK.VisualElement();
             chipsRoot.style.flexDirection = UITK.FlexDirection.Row;
-            chipsRoot.style.justifyContent = UITK.Justify.FlexEnd;
+            chipsRoot.style.flexWrap = UITK.Wrap.Wrap;
             chipsRoot.style.alignItems = UITK.Align.Center;
             chipsRoot.style.flexGrow = 1;
             chipsRoot.style.flexShrink = 1;
             chipsRoot.style.minWidth = 0;
-            chipsRoot.style.marginLeft = 4;
-            chipsRoot.style.marginTop = 4;
-            chipsRoot.style.marginRight = 8;
-            row.Add(chipsRoot);
-            model.chips = chipsRoot;
+            return chipsRoot;
+        }
 
-            var right = new UITK.VisualElement();
-            right.style.flexDirection = UITK.FlexDirection.Row;
-            right.style.alignItems = UITK.Align.Center;
-            right.style.flexShrink = 0;
-            row.Add(right);
+        private static UITK.VisualElement MakeChatBindActions(Action onBind, Action onRemove)
+        {
+            var actions = GameUI.Row();
+            var bind = GameUI.RowButton("BIND", onBind);
+            var remove = GameUI.RowButton("REMOVE", onRemove);
+            remove.style.marginLeft = 8;
+            actions.Add(bind);
+            actions.Add(remove);
+            return actions;
+        }
 
-            var bind = new UITK.Button(() =>
+        private void AddChord(List<string> chords, string spec, UITK.VisualElement chipsRoot)
+        {
+            if (!SpecValid(spec)) return;
+            if (ListContainsSpecEquivalent(chords, spec)) return;
+            chords.Add(spec);
+            RefreshChordChips(chords, chipsRoot);
+        }
+
+        private void RefreshChordChips(List<string> chords, UITK.VisualElement chipsRoot)
+        {
+            chipsRoot.Clear();
+            for (int i = 0; i < chords.Count; i++)
             {
-                StartChordCapture("Press keys for command", spec =>
+                var idx = i;
+                chipsRoot.Add(MakeChip(chords[i], () =>
                 {
-                    if (!SpecValid(spec)) return;
-                    if (!ListContainsSpecEquivalent(model.chords, spec))
+                    if (idx >= 0 && idx < chords.Count)
                     {
-                        model.chords.Add(spec);
-                        RefreshChips();
+                        chords.RemoveAt(idx);
+                        RefreshChordChips(chords, chipsRoot);
                     }
-                });
-            });
-            StyleRowButton(bind, BTN_W, "BIND");
-            bind.style.backgroundColor = new UITK.StyleColor(ButtonBg);
-            right.Add(bind);
-
-            void RefreshChips()
-            {
-                chipsRoot.Clear();
-                for (int i = 0; i < model.chords.Count; i++)
-                {
-                    var idx = i;
-                    chipsRoot.Add(MakeChip(model.chords[i], () =>
-                    {
-                        if (idx >= 0 && idx < model.chords.Count)
-                        {
-                            model.chords.RemoveAt(idx);
-                            RefreshChips();
-                        }
-                    }));
-                }
+                }));
             }
-            RefreshChips();
-
-            model.text = left; model.row = row;
-            _cmdRows.Add(model);
-            _cmdRowsRoot.Add(row);
         }
 
         private static string JoinComma(List<string> list) => (list == null || list.Count == 0) ? "" : string.Join(", ", list);
@@ -385,36 +325,18 @@ namespace PoncePuck.Keybinds
         {
             _cmd = new CommandKeybindConfig
             {
-                extraCommands = new List<string> { "/vs:J", "/vw:K", "/s:G" },
-                prefills = new List<string> { "/w |U" },
-
-                // Audio settings
-                enableSounds = false,
-                musicvol = 0.5f,
-                warmupmusic = true,
-
-                // Visual settings
-                enableChatRichText = true,
-                disableArenaVisuals = false,
+                extraCommands = new List<string>(),
+                prefills = new List<string>(),
 
                 // Customization settings
                 enableDonor = false,
                 enableColor = false,
-                enableRichText = true,
                 colorHex = "#FFFFFF",
-                enablePanelCustomization = true,
-                panelAlpha = 1f,
-                _panelHueSlider = 0f,
-                _panelSaturationSlider = 0f,
-                _panelBrightnessSlider = 0.20f,
 
                 // Gameplay settings
                 enableRecentPlayers = true,
                 enableLiveLogging = true,
 
-                mentionSoundEnabled = true,
-                mentionSoundVolume = 0.5f,
-                selectedMentionSound = "MentionPingDefault.mp3",
                 // Admin settings
                 enableAdminSettings = false
             };

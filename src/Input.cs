@@ -43,29 +43,6 @@ namespace PoncePuck.Keybinds
             }
         }
 
-        private void BindActionList(List<string> list, string action, Dictionary<KeyChord, List<string>> target)
-        {
-            if (list == null) return;
-            for (int i = 0; i < list.Count; i++)
-            {
-                var spec = list[i];
-                KeyChord kc;
-                if (!TryParseChord(spec, out kc)) continue;
-                
-                // Safely add to dictionary to prevent conflicts
-                try
-                {
-                    List<string> a;
-                    if (!target.TryGetValue(kc, out a)) { a = new List<string>(); target[kc] = a; }
-                    if (!a.Contains(action)) a.Add(action);
-                }
-                catch (System.Exception ex)
-                {
-                    Debug.LogWarning($"[PPKB] Failed to bind {spec} to {action}: {ex.Message}");
-                }
-            }
-        }
-
         // ---- focus/pausing ----
         private static bool AnyTextInputFocused()
         {
@@ -95,7 +72,7 @@ namespace PoncePuck.Keybinds
 
             try
             {
-                // Use cached instance instead of expensive FindFirstObjectByType
+                // Use cached instance instead of an expensive FindAnyObjectByType
                 var inst = _instance;
                 if (inst != null)
                 {

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net4.8</TargetFramework>
     <LangVersion>7.3</LangVersion>
-    <OutputPath>C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\PlayerQoL</OutputPath>
+    <OutputPath>C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\PlayerQoL\B1575</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
@@ -19,20 +19,6 @@
     <Compile Remove="Puck\**" />
     <EmbeddedResource Remove="Puck\**" />
     <None Remove="Puck\**" />
-    
-    <!-- Include ping sound files to be copied to output -->
-    <None Include="PingSounds\*.mp3">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>PingSounds\%(Filename)%(Extension)</Link>
-    </None>
-    <None Include="PingSounds\*.wav">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>PingSounds\%(Filename)%(Extension)</Link>
-    </None>
-    <None Include="PingSounds\*.ogg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>PingSounds\%(Filename)%(Extension)</Link>
-    </None>
   </ItemGroup>
 
   <ItemGroup>
@@ -49,18 +35,7 @@
       <TargetDir>C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\PlayerQoL</TargetDir>
     </PropertyGroup>
     <MakeDir Directories="$(TargetDir)" />
-    <MakeDir Directories="$(TargetDir)\PingSounds" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TargetDir)" OverwriteReadOnlyFiles="true" />
-    <Copy SourceFiles="@(PingSoundFiles)" DestinationFolder="$(TargetDir)\PingSounds" OverwriteReadOnlyFiles="true" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(WorkshopDir)" OverwriteReadOnlyFiles="true" Condition="Exists('$(WorkshopDir)')" />
-    <Copy SourceFiles="@(PingSoundFiles)" DestinationFolder="$(WorkshopDir)\PingSounds" OverwriteReadOnlyFiles="true" Condition="Exists('$(WorkshopDir)')" />
   </Target>
-  
-  <ItemGroup>
-    <!-- Collect ping sound files for deployment -->
-    <PingSoundFiles Include="$(OutputPath)PingSounds\*.mp3" />
-    <PingSoundFiles Include="$(OutputPath)PingSounds\*.wav" />
-    <PingSoundFiles Include="$(OutputPath)PingSounds\*.ogg" />
-  </ItemGroup>
 
 </Project>
