@@ -36,27 +36,34 @@ namespace PoncePuck.Keybinds
                 var root = DocRoot;
                 if (root != null && root != _lastRoot) TryHookNavMenus();
 
-                EnsureMenuButton(PoncePuck.Compat.Game.MainMenu, _fiMainSettingsButton, ref _mainMenuQolButton, 4);
-                EnsureMenuButton(PoncePuck.Compat.Game.PauseMenu, _fiPauseSettingsButton, ref _pauseMenuQolButton, 2);
+                EnsureMenuButton(PoncePuck.Compat.Game.MainMenu, _fiMainSettingsButton, ref _mainMenuQolButton);
+                EnsureMenuButton(PoncePuck.Compat.Game.PauseMenu, _fiPauseSettingsButton, ref _pauseMenuQolButton);
             }
             catch (Exception e) { Debug.LogException(e); }
         }
 
-        private void EnsureMenuButton(object menu, FieldInfo settingsButtonField, ref UITK.Button button, int insertIndex)
+        // Keep our button directly above the menu's SETTINGS button.
+        private void EnsureMenuButton(object menu, FieldInfo settingsButtonField, ref UITK.Button button)
         {
             if (menu == null || settingsButtonField == null) return;
             var settingsButton = settingsButtonField.GetValue(menu) as UITK.Button;
             var stack = settingsButton?.parent;
             if (stack == null) return;
 
-            if (button != null && button.parent == stack) return;
+            if (button != null && button.parent == stack)
+            {
+                // Already there: just make sure nothing has moved in between.
+                if (stack.IndexOf(button) != stack.IndexOf(settingsButton) - 1)
+                    button.PlaceBehind(settingsButton);
+                return;
+            }
 
             button?.RemoveFromHierarchy();
             // A button left behind by an earlier load of the mod would call into a destroyed runner.
             stack.Q<UITK.Button>(MenuButtonName)?.RemoveFromHierarchy();
 
             button = CreateMenuButton(settingsButton);
-            stack.Insert(Math.Min(insertIndex, stack.childCount), button);
+            stack.Insert(stack.IndexOf(settingsButton), button);
             Debug.Log("[PPKB] Added PLAYER QOL button to " + menu.GetType().Name);
         }
 
