@@ -29,9 +29,9 @@ namespace PoncePuck.Keybinds
 
         // Base settings: the player's own values, re-read from the live settings each time the
         // position changes while nothing is overridden.
-        private float _baseFOV = 90f, _baseCameraAngle = 30f, _baseStickSens = 0.2f, _baseLookSens = 0.2f;
+        private float _baseFOV = 100f, _baseCameraAngle = 30f, _baseStickSens = 0.2f, _baseLookSens = 0.2f;
         private float _baseChatOpacity = 1f, _baseChatScale = 1f;
-        private float _baseMinimapOpacity = 1f, _baseMinimapBgOpacity = 0.5f;
+        private float _baseMinimapOpacity = 1f, _baseMinimapBgOpacity = 1f;
         // H position default 100 = right edge, V default 0 = top; values are percent of screen, not 0-1.
         private float _baseMinimapHPos = 100f, _baseMinimapVPos = 0f, _baseMinimapScale = 1f;
         private string _baseHandedness = "Right";
@@ -699,14 +699,14 @@ namespace PoncePuck.Keybinds
                         if (val != null) 
                         {
                             float fov = Convert.ToSingle(val);
-                            Debug.Log($"[PPKB] Read FOV from SettingsManager: {fov}");
+                            DebugLog($"[PPKB] Read FOV from SettingsManager: {fov}");
                             return fov;
                         }
                     }
                 }
             }
             catch (Exception ex) { Debug.LogWarning($"[PPKB] GetCurrentFOV error: {ex.Message}"); }
-            return 90f;
+            return 100f;
         }
         
         private float GetCurrentCameraAngle()
@@ -732,7 +732,7 @@ namespace PoncePuck.Keybinds
                         if (val != null) 
                         {
                             float angle = Convert.ToSingle(val);
-                            Debug.Log($"[PPKB] Read CameraAngle from SettingsManager: {angle}");
+                            DebugLog($"[PPKB] Read CameraAngle from SettingsManager: {angle}");
                             return angle;
                         }
                     }
@@ -784,7 +784,7 @@ namespace PoncePuck.Keybinds
                         if (val != null) 
                         {
                             float sens = Convert.ToSingle(val);
-                            Debug.Log($"[PPKB] Read StickSensitivity from SettingsManager: {sens}");
+                            DebugLog($"[PPKB] Read StickSensitivity from SettingsManager: {sens}");
                             return sens;
                         }
                     }
@@ -817,7 +817,7 @@ namespace PoncePuck.Keybinds
                         if (val != null) 
                         {
                             float sens = Convert.ToSingle(val);
-                            Debug.Log($"[PPKB] Read LookSensitivity from SettingsManager: {sens}");
+                            DebugLog($"[PPKB] Read LookSensitivity from SettingsManager: {sens}");
                             return sens;
                         }
                     }
@@ -916,7 +916,7 @@ namespace PoncePuck.Keybinds
                 }
             }
             catch (Exception ex) { DebugLog($"[PPKB] GetCurrentMinimapBackgroundOpacity error: {ex.Message}"); }
-            return 0.5f;
+            return 1f;
         }
         
         private float GetCurrentMinimapHorizontalPosition()

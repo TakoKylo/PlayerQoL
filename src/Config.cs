@@ -195,148 +195,46 @@ namespace PoncePuck.Keybinds
         public bool enableDebugLogging = false;  // Enable debug logging (default off)
 
         // Helper methods for position settings
-        public float? GetFOVForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.FOV)
-                {
-                    if (float.TryParse(e.value, out float fov)) return fov;
-                }
-            }
-            return null;
-        }
-
-        public float? GetCameraAngleForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.CameraAngle)
-                {
-                    if (float.TryParse(e.value, out float angle)) return angle;
-                }
-            }
-            return null;
-        }
+        public float? GetFOVForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.FOV); }
+        public float? GetCameraAngleForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.CameraAngle); }
+        public float? GetStickSensitivityForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.StickSensitivity); }
+        public float? GetLookSensitivityForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.LookSensitivity); }
+        public float? GetChatOpacityForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.ChatOpacity); }
+        public float? GetChatScaleForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.ChatScale); }
+        public float? GetMinimapOpacityForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.MinimapOpacity); }
+        public float? GetMinimapBackgroundOpacityForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.MinimapBackgroundOpacity); }
+        public float? GetMinimapHorizontalPositionForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.MinimapHorizontalPosition); }
+        public float? GetMinimapVerticalPositionForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.MinimapVerticalPosition); }
+        public float? GetMinimapScaleForPosition(HockeyPosition pos) { return GetNumber(pos, PositionSettingType.MinimapScale); }
 
         public string GetHandednessForPosition(HockeyPosition pos)
         {
             foreach (var e in positionSettings)
-            {
                 if (e.position == pos && e.settingType == PositionSettingType.Handedness)
-                {
                     return e.value;
-                }
+            return null;
+        }
+
+        private float? GetNumber(HockeyPosition pos, PositionSettingType type)
+        {
+            foreach (var e in positionSettings)
+            {
+                float value;
+                if (e.position == pos && e.settingType == type && TryParseNumber(e.value, out value)) return value;
             }
             return null;
         }
 
-        public float? GetStickSensitivityForPosition(HockeyPosition pos)
+        /// <summary>
+        /// Setting values are saved as "1.8" whatever the PC's region. Reading them with the
+        /// region's own format broke decimals where the separator is a comma (French Canada,
+        /// most of Europe): "1.8" didn't parse there, or parsed as 18. Read the saved format
+        /// first, and the region's format only for values an older version wrote that way.
+        /// </summary>
+        public static bool TryParseNumber(string text, out float value)
         {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.StickSensitivity)
-                {
-                    if (float.TryParse(e.value, out float sens)) return sens;
-                }
-            }
-            return null;
-        }
-
-        public float? GetLookSensitivityForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.LookSensitivity)
-                {
-                    if (float.TryParse(e.value, out float sens)) return sens;
-                }
-            }
-            return null;
-        }
-
-        public float? GetChatOpacityForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.ChatOpacity)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetChatScaleForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.ChatScale)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetMinimapOpacityForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.MinimapOpacity)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetMinimapBackgroundOpacityForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.MinimapBackgroundOpacity)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetMinimapHorizontalPositionForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.MinimapHorizontalPosition)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetMinimapVerticalPositionForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.MinimapVerticalPosition)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
-        }
-
-        public float? GetMinimapScaleForPosition(HockeyPosition pos)
-        {
-            foreach (var e in positionSettings)
-            {
-                if (e.position == pos && e.settingType == PositionSettingType.MinimapScale)
-                {
-                    if (float.TryParse(e.value, out float val)) return val;
-                }
-            }
-            return null;
+            return float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value)
+                || float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out value);
         }
     }
 

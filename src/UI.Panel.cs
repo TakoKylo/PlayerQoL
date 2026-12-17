@@ -849,24 +849,45 @@ namespace PoncePuck.Keybinds
             return null; // All types already used
         }
 
+        /// <summary>
+        /// Starting value for a newly added position setting: the player's own value for it now
+        /// (their saved game setting, not a live override), so they adjust from where they are.
+        /// </summary>
         private string GetDefaultValueForSetting(PositionSettingType st)
         {
-            switch (st)
+            if (st == PositionSettingType.Handedness)
             {
-                case PositionSettingType.FOV: return "90";
-                case PositionSettingType.CameraAngle: return "30";
-                case PositionSettingType.Handedness: return "Right";
-                case PositionSettingType.StickSensitivity: return "1";
-                case PositionSettingType.LookSensitivity: return "1";
-                case PositionSettingType.ChatOpacity: return "1";
-                case PositionSettingType.ChatScale: return "1";
-                case PositionSettingType.MinimapOpacity: return "1";
-                case PositionSettingType.MinimapBackgroundOpacity: return "0.5";
-                case PositionSettingType.MinimapHorizontalPosition: return "100";
-                case PositionSettingType.MinimapVerticalPosition: return "0";
-                case PositionSettingType.MinimapScale: return "1";
-                default: return "90";
+                var hand = GetCurrentHandedness();
+                return hand == "Left" ? "Left" : "Right";
             }
+
+            float low, high, fallback;
+            int decimals;
+            GetSliderRange(st, out low, out high, out fallback, out decimals);
+
+            float current = fallback;
+            try
+            {
+                switch (st)
+                {
+                    case PositionSettingType.FOV: current = GetCurrentFOV(); break;
+                    case PositionSettingType.CameraAngle: current = GetCurrentCameraAngle(); break;
+                    case PositionSettingType.StickSensitivity: current = GetCurrentStickSensitivity(); break;
+                    case PositionSettingType.LookSensitivity: current = GetCurrentLookSensitivity(); break;
+                    case PositionSettingType.ChatOpacity: current = GetCurrentChatOpacity(); break;
+                    case PositionSettingType.ChatScale: current = GetCurrentChatScale(); break;
+                    case PositionSettingType.MinimapOpacity: current = GetCurrentMinimapOpacity(); break;
+                    case PositionSettingType.MinimapBackgroundOpacity: current = GetCurrentMinimapBackgroundOpacity(); break;
+                    case PositionSettingType.MinimapHorizontalPosition: current = GetCurrentMinimapHorizontalPosition(); break;
+                    case PositionSettingType.MinimapVerticalPosition: current = GetCurrentMinimapVerticalPosition(); break;
+                    case PositionSettingType.MinimapScale: current = GetCurrentMinimapScale(); break;
+                }
+            }
+            catch { current = fallback; }
+
+            if (float.IsNaN(current) || float.IsInfinity(current)) current = fallback;
+            current = (float)Math.Round(Mathf.Clamp(current, low, high), decimals);
+            return current.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private void RefreshPositionSettingRows()
@@ -990,8 +1011,7 @@ namespace PoncePuck.Keybinds
             int decimals;
             GetSliderRange(settingType, out low, out high, out fallback, out decimals);
             float start;
-            if (!float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out start)
-                && !float.TryParse(value, out start))
+            if (!CommandKeybindConfig.TryParseNumber(value, out start))
                 start = fallback;
 
             UITK.Slider slider;
@@ -1001,27 +1021,32 @@ namespace PoncePuck.Keybinds
             model.valueSlider = slider;
         }
 
-        // Range, default and shown precision of each numeric position setting.
+        // Range, default and shown precision of each numeric position setting. Ranges and defaults
+        // are the game's own: the low / high values of its SETTINGS sliders (from the settings
+        // template in sharedassets0.assets) and SettingsManager's defaults, B1572.
         private static void GetSliderRange(PositionSettingType st, out float low, out float high, out float fallback, out int decimals)
         {
             switch (st)
             {
                 case PositionSettingType.FOV:
-                    low = 60f; high = 150f; fallback = 90f; decimals = 0; return;
+                    low = 60f; high = 160f; fallback = 100f; decimals = 0; return;
                 case PositionSettingType.CameraAngle:
-                    low = 0f; high = 90f; fallback = 30f; decimals = 0; return;
+                    low = 0f; high = 45f; fallback = 30f; decimals = 0; return;
                 case PositionSettingType.StickSensitivity:
                 case PositionSettingType.LookSensitivity:
-                    low = 0f; high = 1f; fallback = 0.2f; decimals = 2; return;
-                case PositionSettingType.MinimapBackgroundOpacity:
-                    low = 0f; high = 1f; fallback = 0.5f; decimals = 2; return;
+                    // Players run these low (0.05 and below), so keep a finer step.
+                    low = 0f; high = 1f; fallback = 0.2f; decimals = 3; return;
+                case PositionSettingType.ChatScale:
+                case PositionSettingType.MinimapScale:
+                    low = 0.5f; high = 1.5f; fallback = 1f; decimals = 2; return;
                 case PositionSettingType.MinimapHorizontalPosition:
-                    // The game uses 0-100 (percent of the screen); 100 is the right edge.
+                    // Percent of the screen; 100 is the right edge.
                     low = 0f; high = 100f; fallback = 100f; decimals = 0; return;
                 case PositionSettingType.MinimapVerticalPosition:
+                    // Percent of the screen; 0 is the top.
                     low = 0f; high = 100f; fallback = 0f; decimals = 0; return;
                 default:
-                    // Chat Opacity / Chat Scale / Minimap Opacity / Minimap Scale
+                    // Chat Opacity / Minimap Opacity / Minimap Background Opacity
                     low = 0f; high = 1f; fallback = 1f; decimals = 2; return;
             }
         }
