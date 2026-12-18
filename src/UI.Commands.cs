@@ -336,10 +336,16 @@ namespace PoncePuck.Keybinds
                 // Gameplay settings
                 enableRecentPlayers = true,
                 enableLiveLogging = true,
+                enableMusicControls = true,
+                keepMusicPlayingDuringPlay = false,
+                switchToMyMusic = true,
+                gameMusicWhenMinePaused = false,
+                songPopupsInMatches = true,
 
                 // Admin settings
                 enableAdminSettings = false
             };
+            ApplyMusicSettings();
         }
     }
 }

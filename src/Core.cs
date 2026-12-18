@@ -147,6 +147,8 @@ namespace PoncePuck.Keybinds
                     _cmd.prefills = new List<string>();
                 }
 
+                ApplyMusicSettings();
+
                 // Parse position settings from raw strings
                 _cmd.ParsePositionSettings();
                 Debug.Log($"[PPKB] Loaded {_cmd.positionSettings.Count} position settings from {_cmd.positionSettingsRaw?.Count ?? 0} raw entries");
@@ -169,6 +171,16 @@ namespace PoncePuck.Keybinds
                 }
             }
             catch (Exception e) { Debug.LogException(e); }
+        }
+
+        /// <summary>Hand the SETTINGS > MUSIC options to the music toast.</summary>
+        private void ApplyMusicSettings()
+        {
+            MusicToast.SetEnabled(_cmd.enableMusicControls);
+            MusicToast.SetKeepPlayingDuringPlay(_cmd.keepMusicPlayingDuringPlay);
+            MusicToast.SwitchToMyMusic = _cmd.switchToMyMusic;
+            MusicToast.GameMusicWhenMinePaused = _cmd.gameMusicWhenMinePaused;
+            MusicToast.SongPopupsInMatches = _cmd.songPopupsInMatches;
         }
 
         public void SaveConfigsAndRefresh()

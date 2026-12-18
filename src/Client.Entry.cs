@@ -44,6 +44,11 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
                 _host.AddComponent<PoncePuck.LocalMute.LocalMuteRunner>();
                 Debug.Log("[PPKB] LocalMute runner added.");
 
+                // Back / play-pause / next on the game's music toast, plus volume and the
+                // player's own music (media keys, Spotify / YouTube Music) while paused.
+                PoncePuck.Keybinds.MusicToast.Patch(_harmony);
+                _host.AddComponent<PoncePuck.Keybinds.MusicToastRunner>();
+
                 // (Live-gradient marker rendering moved into TagMod — clients with TagMod
                 // installed get the animated [[G|...]] / [[N|...]] effects automatically.)
 

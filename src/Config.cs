@@ -191,6 +191,17 @@ namespace PoncePuck.Keybinds
         public bool enableRecentPlayers = true;  // Show Recent 50 players section (default on)
         public bool enableLiveLogging = true;  // Enable live logging functionality (default on)
 
+        // Back / play-pause / next on the game's music toast, plus Spotify / YouTube Music (default on)
+        public bool enableMusicControls = true;
+        // Your own music keeps playing when play starts, instead of pausing like the game's (default off)
+        public bool keepMusicPlayingDuringPlay = false;
+        // The toast follows your own music as soon as it starts playing; off: only when picked (default on)
+        public bool switchToMyMusic = true;
+        // The game's music fills in while your own music is paused (default off: paused means quiet)
+        public bool gameMusicWhenMinePaused = false;
+        // The toast pops up on song changes during a match, like the game's (default on)
+        public bool songPopupsInMatches = true;
+
         // Debug settings
         public bool enableDebugLogging = false;  // Enable debug logging (default off)
 

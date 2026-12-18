@@ -329,6 +329,14 @@ namespace PoncePuck.Keybinds
             if (_activeTab == PpkbTab.Social) RequestMatchHistory(false);
         }
 
+        /// <summary>Open PLAYER QOL on its SETTINGS tab (the music toast's settings button).</summary>
+        public void OpenSettingsTab()
+        {
+            OpenPPKBPanel();
+            if (_ppkbPanel == null || _ppkbPanel.style.display != UITK.DisplayStyle.Flex) return;
+            ShowTab(PpkbTab.Settings);
+        }
+
         /// <summary>
         /// Close the panel and go back to the menu it was opened from (CLOSE button / click outside).
         /// </summary>

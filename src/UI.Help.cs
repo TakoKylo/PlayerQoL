@@ -51,6 +51,47 @@ namespace PoncePuck.Keybinds
                     _cmd.enableLiveLogging = on;
                     Debug.Log($"[Settings] Live logging {(on ? "enabled" : "disabled")}");
                 })));
+            // The options below MUSIC CONTROLS only do something while it is on.
+            var musicOptions = new[]
+            {
+                GameUI.ToggleInput("SWITCH TO MY MUSIC WHEN IT PLAYS", _cmd.switchToMyMusic, on =>
+                {
+                    _cmd.switchToMyMusic = on;
+                    MusicToast.SwitchToMyMusic = on;
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.ToggleInput("KEEP MY MUSIC PLAYING DURING PLAY", _cmd.keepMusicPlayingDuringPlay, on =>
+                {
+                    _cmd.keepMusicPlayingDuringPlay = on;
+                    MusicToast.SetKeepPlayingDuringPlay(on);
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.ToggleInput("GAME MUSIC WHILE MY MUSIC IS PAUSED", _cmd.gameMusicWhenMinePaused, on =>
+                {
+                    _cmd.gameMusicWhenMinePaused = on;
+                    MusicToast.GameMusicWhenMinePaused = on;
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.ToggleInput("SONG POPUPS IN MATCHES", _cmd.songPopupsInMatches, on =>
+                {
+                    _cmd.songPopupsInMatches = on;
+                    MusicToast.SongPopupsInMatches = on;
+                    SaveConfigsAndRefresh();
+                }),
+            };
+            foreach (var option in musicOptions) option.SetEnabled(_cmd.enableMusicControls);
+            var musicControls = GameUI.ToggleInput("MUSIC CONTROLS", _cmd.enableMusicControls, on =>
+            {
+                _cmd.enableMusicControls = on;
+                MusicToast.SetEnabled(on);
+                foreach (var option in musicOptions) option.SetEnabled(on);
+                SaveConfigsAndRefresh();
+            });
+            var musicRows = new UITK.VisualElement[musicOptions.Length + 1];
+            musicRows[0] = musicControls;
+            musicOptions.CopyTo(musicRows, 1);
+            _settingsSectionVE.Add(GameUI.Section("MUSIC", musicRows));
+            _settingsSectionVE.Add(GameUI.Note("Back, play / pause, next and settings on the game's music player, which also shows your own music from Spotify or YouTube Music. Pick the music in the pause menu. SWITCH TO MY MUSIC: the player follows your music as soon as it plays; off, only once you pick it. Your music pauses when play starts and comes back for the break, like the game's, unless KEEP MY MUSIC PLAYING DURING PLAY is on. SONG POPUPS IN MATCHES off: in a match the player only shows in the pause menu."));
             _settingsSectionVE.Add(GameUI.Section("ADMIN",
                 GameUI.ToggleInput("ENABLE MUTEMOD COMMANDS", _cmd.enableAdminSettings, enabled =>
                 {

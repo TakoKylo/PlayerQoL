@@ -37,6 +37,9 @@ namespace PoncePuck.Keybinds
             }
         }
 
+        /// <summary>The game's UniversalButton template (null until the UI has loaded).</summary>
+        public static UITK.VisualTreeAsset UniversalButtonTemplate { get { return ButtonAsset; } }
+
         /// <summary>
         /// A game button (UniversalButton from the game's template). Falls back to a plain styled
         /// Button if the template can't be found.
