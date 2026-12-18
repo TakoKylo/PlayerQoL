@@ -177,7 +177,8 @@ namespace PoncePuck.Keybinds
         private void ApplyMusicSettings()
         {
             MusicToast.SetEnabled(_cmd.enableMusicControls);
-            MusicToast.SetKeepPlayingDuringPlay(_cmd.keepMusicPlayingDuringPlay);
+            MusicToast.SetPauseGameMusicDuringPlay(_cmd.pauseGameMusicDuringPlay);
+            MusicToast.SetPauseMyMusicDuringPlay(_cmd.pauseMyMusicDuringPlay);
             MusicToast.SwitchToMyMusic = _cmd.switchToMyMusic;
             MusicToast.GameMusicWhenMinePaused = _cmd.gameMusicWhenMinePaused;
             MusicToast.SongPopupsInMatches = _cmd.songPopupsInMatches;

@@ -60,10 +60,16 @@ namespace PoncePuck.Keybinds
                     MusicToast.SwitchToMyMusic = on;
                     SaveConfigsAndRefresh();
                 }),
-                GameUI.ToggleInput("KEEP MY MUSIC PLAYING DURING PLAY", _cmd.keepMusicPlayingDuringPlay, on =>
+                GameUI.ToggleInput("PAUSE GAME MUSIC DURING PLAY", _cmd.pauseGameMusicDuringPlay, on =>
                 {
-                    _cmd.keepMusicPlayingDuringPlay = on;
-                    MusicToast.SetKeepPlayingDuringPlay(on);
+                    _cmd.pauseGameMusicDuringPlay = on;
+                    MusicToast.SetPauseGameMusicDuringPlay(on);
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.ToggleInput("PAUSE MY MUSIC DURING PLAY", _cmd.pauseMyMusicDuringPlay, on =>
+                {
+                    _cmd.pauseMyMusicDuringPlay = on;
+                    MusicToast.SetPauseMyMusicDuringPlay(on);
                     SaveConfigsAndRefresh();
                 }),
                 GameUI.ToggleInput("GAME MUSIC WHILE MY MUSIC IS PAUSED", _cmd.gameMusicWhenMinePaused, on =>
@@ -91,7 +97,7 @@ namespace PoncePuck.Keybinds
             musicRows[0] = musicControls;
             musicOptions.CopyTo(musicRows, 1);
             _settingsSectionVE.Add(GameUI.Section("MUSIC", musicRows));
-            _settingsSectionVE.Add(GameUI.Note("Back, play / pause, next and settings on the game's music player, which also shows your own music from Spotify or YouTube Music. Pick the music in the pause menu. SWITCH TO MY MUSIC: the player follows your music as soon as it plays; off, only once you pick it. Your music pauses when play starts and comes back for the break, like the game's, unless KEEP MY MUSIC PLAYING DURING PLAY is on. SONG POPUPS IN MATCHES off: in a match the player only shows in the pause menu."));
+            _settingsSectionVE.Add(GameUI.Note("Back, play / pause, next and settings on the game's music player, which also shows your own music from Spotify or YouTube Music. Pick the music in the pause menu. SWITCH TO MY MUSIC: the player follows your music as soon as it plays; off, only once you pick it. PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY: that music stops when play starts and comes back for the break, as the game does with its own; off, it keeps playing for you only. SONG POPUPS IN MATCHES off: in a match the player only shows in the pause menu."));
             _settingsSectionVE.Add(GameUI.Section("ADMIN",
                 GameUI.ToggleInput("ENABLE MUTEMOD COMMANDS", _cmd.enableAdminSettings, enabled =>
                 {

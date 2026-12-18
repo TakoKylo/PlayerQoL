@@ -4,6 +4,8 @@
 //   - YOUR MUSIC: whatever Windows says is playing (Spotify, YouTube Music in a browser, any
 //     player), read and driven through WindowsMedia. The toast shows its song, artist and cover,
 //     and the game's music goes quiet while it plays.
+// Each can pause for play and come back for the break: the game's music by default (as in the
+// base game), your own music only if asked (PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY).
 // While the pause menu is open the toast stays up with a row below: a volume slider for the music
 // that is on (the game's music volume, or the app's level in the Windows mixer), then GAME /
 // SPOTIFY / YOUTUBE to pick the music (opens the app or site if it isn't playing yet).
@@ -48,6 +50,7 @@ namespace PoncePuck.Keybinds
         private static readonly FieldInfo PointerOverField = AccessTools.Field(typeof(UIMusicPlayer), "isPointerOverMusicPlayer");
         private static readonly MethodInfo ShowTemporarilyMethod = AccessTools.Method(typeof(UIMusicPlayer), "ShowTemporarily");
         private static readonly MethodInfo MarkDirtyMethod = AccessTools.Method(typeof(UIView), "MarkDirty");
+        private static readonly FieldInfo SessionHeldField = AccessTools.Field(typeof(MusicSession), "isHeld");
 
         // ---- what is injected into the current toast ----
         private static UIMusicPlayer _ui;
@@ -74,12 +77,13 @@ namespace PoncePuck.Keybinds
         private static Source _source = Source.Game;
         private static bool _yoursWasPlaying;
         private static bool _muteGameMusic;
-        // Like the game's own music, YOUR MUSIC stops when play starts and comes back for the
-        // break after, unless the player paused it themselves in between.
+        // With PAUSE MY MUSIC DURING PLAY, YOUR MUSIC stops when play starts and comes back for the
+        // break after, like the game's own music, unless the player paused it themselves in between.
         private static bool _wasInPlay;
         private static bool _pausedForPlay;
-        // PLAYER QOL > SETTINGS > KEEP MY MUSIC PLAYING DURING PLAY.
-        private static bool _keepPlayingDuringPlay;
+        // PLAYER QOL > SETTINGS > PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY.
+        private static bool _pauseGameDuringPlay = true;
+        private static bool _pauseMineDuringPlay;
         // After asking YOUR MUSIC to play, the game's music stays quiet until Windows reports it
         // playing, so the two don't overlap for a moment.
         private static float _expectYoursUntil;
@@ -131,12 +135,12 @@ namespace PoncePuck.Keybinds
         /// <summary>Off: during a match the toast doesn't pop up on song changes, only in the pause menu.</summary>
         public static bool SongPopupsInMatches { get; set; } = true;
 
-        /// <summary>On: YOUR MUSIC isn't paused when play starts. Turning it on mid-play brings back
-        /// music that was paused for this play.</summary>
-        public static void SetKeepPlayingDuringPlay(bool on)
+        /// <summary>On: YOUR MUSIC pauses when play starts and comes back for the break. Turning it off
+        /// mid-play brings back music that was paused for this play.</summary>
+        public static void SetPauseMyMusicDuringPlay(bool pause)
         {
-            _keepPlayingDuringPlay = on;
-            if (!on || !_pausedForPlay) return;
+            _pauseMineDuringPlay = pause;
+            if (pause || !_pausedForPlay) return;
             _pausedForPlay = false;
             var now = WindowsMedia.Current;
             if (_enabled && now.HasSession && !now.IsPlaying)
@@ -144,6 +148,17 @@ namespace PoncePuck.Keybinds
                 WindowsMedia.Send(MediaCommand.Play);
                 ExpectYours();
             }
+        }
+
+        /// <summary>On (the base game): the game's music stops when play starts. Off: it keeps playing
+        /// for this player only; the server still pauses it for everyone else. Applies at once if
+        /// changed mid-play.</summary>
+        public static void SetPauseGameMusicDuringPlay(bool pause)
+        {
+            if (pause == _pauseGameDuringPlay) return;
+            _pauseGameDuringPlay = pause;
+            try { ApplyGameMusicPlayRule(); }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Music toast: " + e.Message); }
         }
 
         public static void SetEnabled(bool on)
@@ -165,6 +180,11 @@ namespace PoncePuck.Keybinds
             TryPatch(h, AccessTools.PropertyGetter(typeof(UIMusicPlayer), "ShouldBeVisible"), null, nameof(ShouldBeVisible_Postfix));
             TryPatch(h, AccessTools.Method(typeof(UIMusicPlayer), "Render"), nameof(Render_Prefix), nameof(Render_Postfix));
             TryPatch(h, AccessTools.Method(typeof(MixerVolumes), "SetMusicVolume"), nameof(SetMusicVolume_Prefix), null);
+            // Game music through play (PAUSE GAME MUSIC DURING PLAY off).
+            TryPatch(h, AccessTools.Method(typeof(MusicPlayback), "ApplyMusicState", new[] { typeof(MusicState), typeof(bool) }),
+                     nameof(ApplyMusicState_Prefix), null);
+            TryPatch(h, AccessTools.Method(typeof(MusicPlayback), "ClearPlayback"), nameof(ClearPlayback_Prefix), null);
+            TryPatch(h, AccessTools.Method(typeof(MusicSession), "Server_PlayNextSong"), nameof(Server_PlayNextSong_Prefix), null);
         }
 
         private static void TryPatch(Harmony h, MethodBase target, string prefix, string postfix)
@@ -247,6 +267,102 @@ namespace PoncePuck.Keybinds
             if (_muteGameMusic) volume = 0f;
         }
 
+        // ---- game music through play (PAUSE GAME MUSIC DURING PLAY off) ----
+        // When play starts the server pauses the music for everyone (StandardGameMode.IsMusicPhase).
+        // This player ignores that pause before it is applied, so the music never stops and the toast
+        // doesn't pop up for it. The server's state stays paused; at the break it resumes the same
+        // song (already playing here) or starts the next one, which plays here as usual.
+
+        private static bool KeepsGameMusicThroughPlay
+        {
+            get { return !_pauseGameDuringPlay && _enabled && PoncePuck_Keybinds_ClientMod.IsModEnabled; }
+        }
+
+        private static GamePhase Phase
+        {
+            get
+            {
+                try { return GlobalStateManager.GameState.Phase; }
+                catch { return GamePhase.None; }
+            }
+        }
+
+        private static bool SessionHeld(MusicSession session)
+        {
+            try { return session != null && SessionHeldField != null && (bool)SessionHeldField.GetValue(session); }
+            catch { return false; }
+        }
+
+        private static void ApplyMusicState_Prefix(MusicPlayback __instance, ref MusicState musicState, bool hasNewPosition)
+        {
+            try
+            {
+                // Only a plain pause of the song already playing here (Server_SetPlaying(false)).
+                if (!KeepsGameMusicThroughPlay || musicState.IsPlaying || hasNewPosition || musicState.SongId.IsEmpty) return;
+                // The pause can arrive just before this client sees the phase change from FaceOff to Play.
+                var phase = Phase;
+                if (phase != GamePhase.Play && phase != GamePhase.FaceOff) return;
+                var state = GlobalStateManager.MusicPlaybackState;
+                if (!state.IsPlaying || state.Song == null || state.Song.Id != musicState.SongId.ToString()) return;
+                var am = Audio;
+                if (am == null || am.Music != __instance) return;
+                // The host paused it on purpose (/music pause or the toast's button).
+                if (am.IsMusicServer && SessionHeld(am.Session)) return;
+                musicState.IsPlaying = true;
+            }
+            catch { }
+        }
+
+        // On someone else's server, a song that runs out during play would leave silence until the
+        // break (the server, paused, picks nothing): play the next one here instead.
+        private static bool ClearPlayback_Prefix(MusicPlayback __instance)
+        {
+            try
+            {
+                if (!KeepsGameMusicThroughPlay || Phase != GamePhase.Play) return true;
+                var am = Audio;
+                if (am == null || am.Music != __instance || !am.IsServerDriven || am.IsMusicServer) return true;
+                if (am.MusicState.Value.IsPlaying || !__instance.HasSongEnded() || !am.Library.HasSongs) return true;
+                __instance.SelectNextSong();
+                return false;
+            }
+            catch { return true; }
+        }
+
+        // Hosting: a song that runs out during play would make the session start the next one for
+        // everyone, in the middle of play. Play it for the host only.
+        private static bool Server_PlayNextSong_Prefix(MusicSession __instance)
+        {
+            try
+            {
+                if (!KeepsGameMusicThroughPlay || Phase != GamePhase.Play || __instance.IsPlaying) return true;
+                var am = Audio;
+                if (am == null || am.Session != __instance || am.Music == null || !am.Music.HasSongEnded()) return true;
+                am.Music.SelectNextSong();
+                return false;
+            }
+            catch { return true; }
+        }
+
+        // PAUSE GAME MUSIC DURING PLAY changed mid-play: stop or start the music now.
+        private static void ApplyGameMusicPlayRule()
+        {
+            if (!_enabled || Phase != GamePhase.Play) return;
+            var am = Audio;
+            if (am == null || am.Music == null || !am.IsServerDriven) return;
+            var server = am.MusicState.Value;
+            if (server.IsPlaying || server.SongId.IsEmpty) return;   // the server isn't pausing it for play
+            bool audible = GlobalStateManager.MusicPlaybackState.IsPlaying;
+            if (_pauseGameDuringPlay)
+            {
+                if (audible) PauseMethod.Invoke(am.Music, null);
+            }
+            else if (!audible && !(am.IsMusicServer && SessionHeld(am.Session)))
+            {
+                am.Music.TryContinue();
+            }
+        }
+
         // YOUR MUSIC as the toast shows it: the latest reading that has a song in it.
         private static NowPlaying ShownYours(NowPlaying now)
         {
@@ -313,7 +429,8 @@ namespace PoncePuck.Keybinds
             else
             {
                 canControl = state.HasSongs && (mode == Mode.Local || mode == Mode.Host);
-                playing = mode == Mode.Host ? am.Session.IsPlaying : state.IsPlaying;
+                // Hosting, the session can be paused for play while the music keeps playing here.
+                playing = state.IsPlaying || (mode == Mode.Host && am.Session.IsPlaying);
             }
             SetShown(_back.parent, canControl);
             SetShown(_playPause.parent, canControl);
@@ -408,7 +525,7 @@ namespace PoncePuck.Keybinds
             _wasInPlay = inPlay;
             if (inPlay)
             {
-                if (yoursPlaying && _source == Source.Yours && !_keepPlayingDuringPlay)
+                if (yoursPlaying && _source == Source.Yours && _pauseMineDuringPlay)
                 {
                     WindowsMedia.Send(MediaCommand.Pause);
                     _pausedForPlay = true;
@@ -843,8 +960,15 @@ namespace PoncePuck.Keybinds
                     }
                     break;
                 case Mode.Host:
-                    // Hold (not just pause) so the next break doesn't start it again, as /music pause does.
-                    if (am.Session.IsPlaying) am.Session.Server_Hold();
+                    bool audible = GlobalStateManager.MusicPlaybackState.IsPlaying;
+                    if (am.Session.IsPlaying || audible)
+                    {
+                        // Hold (not just pause) so the next break doesn't start it again, as /music pause does.
+                        am.Session.Server_Hold();
+                        // Kept playing through play here while the session was already paused: the
+                        // hold changes nothing on the network, so stop it here as well.
+                        if (audible) PauseMethod.Invoke(am.Music, null);
+                    }
                     else if (am.Session.HasSong) am.Session.Server_SetPlaying(true);
                     else am.Session.Server_PlayNextSong();
                     break;

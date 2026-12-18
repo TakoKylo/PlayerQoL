@@ -193,8 +193,10 @@ namespace PoncePuck.Keybinds
 
         // Back / play-pause / next on the game's music toast, plus Spotify / YouTube Music (default on)
         public bool enableMusicControls = true;
-        // Your own music keeps playing when play starts, instead of pausing like the game's (default off)
-        public bool keepMusicPlayingDuringPlay = false;
+        // The game's music stops when play starts and comes back for the break, as in the base game (default on)
+        public bool pauseGameMusicDuringPlay = true;
+        // Your own music (Spotify, YouTube Music...) pauses when play starts and comes back for the break (default off)
+        public bool pauseMyMusicDuringPlay = false;
         // The toast follows your own music as soon as it starts playing; off: only when picked (default on)
         public bool switchToMyMusic = true;
         // The game's music fills in while your own music is paused (default off: paused means quiet)
