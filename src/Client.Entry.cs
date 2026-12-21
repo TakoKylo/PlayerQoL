@@ -49,6 +49,15 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
                 PoncePuck.Keybinds.MusicToast.Patch(_harmony);
                 _host.AddComponent<PoncePuck.Keybinds.MusicToastRunner>();
 
+                // @mentions in chat, and the lists that open while typing there.
+                PoncePuck.Keybinds.Mentions.Patch(_harmony);
+
+                // The player's own page in the game's quick chat box.
+                PoncePuck.Keybinds.QuickChats.Patch(_harmony);
+
+                // The follow-the-puck camera for spectators and goalies.
+                PoncePuck.Keybinds.PuckCam.Patch(_harmony);
+
                 // (Live-gradient marker rendering moved into TagMod — clients with TagMod
                 // installed get the animated [[G|...]] / [[N|...]] effects automatically.)
 
@@ -96,6 +105,10 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
         {
             Debug.LogError("[PPKB] Failed to track players on disable: " + e); 
         }
+
+        try { PoncePuck.Keybinds.ChatPicker.Detach(); } catch { }
+        try { PoncePuck.Keybinds.QuickChats.Close(); } catch { }
+        try { PoncePuck.Keybinds.PuckCam.Stop(); } catch { }
         
         try { _harmony?.UnpatchSelf(); } catch { }
         try { if (_host != null) UnityEngine.Object.Destroy(_host); } catch { }

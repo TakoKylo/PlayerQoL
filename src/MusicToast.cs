@@ -3,21 +3,26 @@
 //   - GAME MUSIC: the game's own songs.
 //   - YOUR MUSIC: whatever Windows says is playing (Spotify, YouTube Music in a browser, any
 //     player), read and driven through WindowsMedia. The toast shows its song, artist and cover,
-//     and the game's music goes quiet while it plays.
+//     and the game's music goes quiet while it plays. The sound comes from the app itself.
+//   - RADIO (off unless turned on in the settings): internet radio (RadioStream), played from the
+//     game's own music speakers. NEXT / BACK step through the stations.
 // Each can pause for play and come back for the break: the game's music by default (as in the
 // base game), your own music only if asked (PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY).
-// While the pause menu is open the toast stays up with a row below: a volume slider for the music
+// While the main or pause menu is open the toast stays up with a row below: a volume slider for the music
 // that is on (the game's music volume, or the app's level in the Windows mixer), then GAME /
-// SPOTIFY / YOUTUBE to pick the music (opens the app or site if it isn't playing yet).
-// A settings button (whenever the mouse is free) opens PLAYER QOL > SETTINGS, whose MUSIC section
-// has MUSIC CONTROLS (turns all of this off) and the options below.
+// SPOTIFY / YOUTUBE / RADIO to pick the music (opens the app or site if it isn't playing yet).
+// A settings button opens PLAYER QOL > MUSIC > OPTIONS, which has MUSIC CONTROLS (turns all of this
+// off) and the options below.
+// Without a mouse to press anything (popping up in a match) the buttons are left out: it is the game's
+// own toast then, cover, song and artist, with the progress bar under it.
 //
 // Who controls the game's music (B1692):
 //   - menus: the player's own playlist (MusicPlayback, local). All three buttons work.
 //   - hosting (practice or an own server): the host is the music server (MusicSession), so the
 //     buttons drive the session, like the /music chat command does. Everyone hears the change.
 //   - someone else's server: the server picks the music, so the buttons are hidden for game
-//     music (the game hides its NEXT there too).
+//     music (the game hides its NEXT there too), unless MY SONGS ON SERVERS plays the player's own
+//     songs there instead (MusicToast.Songs.cs).
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -29,12 +34,12 @@ using PUI = global::UI;
 
 namespace PoncePuck.Keybinds
 {
-    internal static class MusicToast
+    internal static partial class MusicToast
     {
         private const string ExtrasName = "PQMusicExtras";
 
         private enum Mode { None, Local, Host, Remote }
-        private enum Source { Game, Yours }
+        private enum Source { Game, Yours, Radio }
 
         // ---- game members the toast needs (private in the game) ----
         private static readonly FieldInfo AudioInstanceField =
@@ -51,6 +56,12 @@ namespace PoncePuck.Keybinds
         private static readonly MethodInfo ShowTemporarilyMethod = AccessTools.Method(typeof(UIMusicPlayer), "ShowTemporarily");
         private static readonly MethodInfo MarkDirtyMethod = AccessTools.Method(typeof(UIView), "MarkDirty");
         private static readonly FieldInfo SessionHeldField = AccessTools.Field(typeof(MusicSession), "isHeld");
+        // The game's music speakers: MusicPlayback.output (MusicOutput) holds them. In the menus
+        // it is the AudioManager's own source; in an arena, the arena's music speakers.
+        private static readonly FieldInfo MusicOutputField = AccessTools.Field(typeof(MusicPlayback), "output");
+        private static readonly FieldInfo ActiveSourcesField = AccessTools.Field(typeof(MusicOutput), "activeSources");
+        private static readonly FieldInfo AllSourcesField = AccessTools.Field(typeof(MusicOutput), "allSources");
+        private static readonly FieldInfo BaseVolumesField = AccessTools.Field(typeof(MusicOutput), "baseVolumesBySource");
 
         // ---- what is injected into the current toast ----
         private static UIMusicPlayer _ui;
@@ -59,12 +70,18 @@ namespace PoncePuck.Keybinds
         private static UITK.VisualElement _gameNextContainer;
         private static readonly List<UITK.VisualElement> _added = new List<UITK.VisualElement>();
         private static PUI.UniversalButton _back, _playPause, _next, _settings;
-        private static UITK.VisualElement _controls, _settingsBox;
-        private static PUI.UniversalButton _pickGame, _pickSpotify, _pickYouTube;
+        private static UITK.VisualElement _controls;
+        private static PUI.UniversalButton _pickGame, _pickSpotify, _pickYouTube, _pickRadio;
         private static UITK.VisualElement _extras;
         private static UITK.Slider _volume;
         // Moving the slider wins over the level read back for a moment (Windows reports it late).
         private static float _volumeChangedAt = -100f;
+        // Plays RADIO: one speaker per game music speaker, fed by _feed.
+        private static RadioFeed _feed;
+        private static readonly List<AudioSource> _streamSpeakers = new List<AudioSource>();
+        private static readonly List<AudioSource> _mirroredSources = new List<AudioSource>();
+        // Game music speakers muted while other music plays (restored when it stops).
+        private static readonly List<AudioSource> _mutedGameSources = new List<AudioSource>();
         private static PUI.Marquee _name;
         private static UITK.Label _artist;
         private static PUI.Icon _cover;
@@ -76,12 +93,11 @@ namespace PoncePuck.Keybinds
         // ---- music state ----
         private static Source _source = Source.Game;
         private static bool _yoursWasPlaying;
-        private static bool _muteGameMusic;
         // With PAUSE MY MUSIC DURING PLAY, YOUR MUSIC stops when play starts and comes back for the
         // break after, like the game's own music, unless the player paused it themselves in between.
         private static bool _wasInPlay;
         private static bool _pausedForPlay;
-        // PLAYER QOL > SETTINGS > PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY.
+        // MUSIC > OPTIONS > PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY.
         private static bool _pauseGameDuringPlay = true;
         private static bool _pauseMineDuringPlay;
         // After asking YOUR MUSIC to play, the game's music stays quiet until Windows reports it
@@ -104,6 +120,13 @@ namespace PoncePuck.Keybinds
         private static Texture2D _yoursCover;
         private static int _yoursCoverVersion = -1;
 
+        // ---- RADIO ----
+        private static RadioStation _radioStation;
+        private static int _radioIndex;
+        private static string _radioKey;         // what the toast last showed for RADIO
+        private static bool _radioPausedForPlay;
+        private static bool _radioEnabled;
+
         // Song ids in the order they played, newest last, for BACK.
         private static readonly List<string> _history = new List<string>();
         private static string _lastSeenSongId;
@@ -116,13 +139,13 @@ namespace PoncePuck.Keybinds
         private static bool _userPausedLocal;
         // Where the toast sat among its siblings before it was lifted above the pause menu.
         private static int _restoreIndex = -1;
-        private static bool _wasPauseMenuOpen;
+        private static bool _wasMenuOpen;
 
         private static Texture2D _playIcon, _pauseIcon, _settingsIcon, _youTubeIcon;
 
         private static bool _enabled = true;
 
-        /// <summary>PLAYER QOL > SETTINGS > MUSIC CONTROLS. Off leaves the game's toast untouched.</summary>
+        /// <summary>MUSIC > OPTIONS > MUSIC CONTROLS. Off leaves the game's toast untouched.</summary>
         public static bool Enabled { get { return _enabled; } }
 
         /// <summary>On: the toast follows your own music as soon as it starts playing. Off: only once
@@ -135,14 +158,73 @@ namespace PoncePuck.Keybinds
         /// <summary>Off: during a match the toast doesn't pop up on song changes, only in the pause menu.</summary>
         public static bool SongPopupsInMatches { get; set; } = true;
 
-        /// <summary>On: YOUR MUSIC pauses when play starts and comes back for the break. Turning it off
-        /// mid-play brings back music that was paused for this play.</summary>
+        private static bool _spotifyOn = true, _youTubeOn = true;
+
+        /// <summary>MUSIC > OPTIONS > SPOTIFY. Off: no button, and the toast leaves Spotify alone.</summary>
+        public static void SetSpotify(bool on) { _spotifyOn = on; }
+
+        /// <summary>MUSIC > OPTIONS > YOUTUBE: the same for browsers and any other player.</summary>
+        public static void SetYouTube(bool on) { _youTubeOn = on; }
+
+        /// <summary>What Windows says is playing, if it is an app the toast is to follow. With it
+        /// turned off it counts as not there, so the toast goes back to the game's music.</summary>
+        private static NowPlaying YourMedia
+        {
+            get
+            {
+                var now = WindowsMedia.Current;
+                return !now.HasSession || (now.IsSpotify ? _spotifyOn : _youTubeOn) ? now : NowPlaying.None;
+            }
+        }
+
+        /// <summary>MUSIC > OPTIONS > INTERNET RADIO: adds RADIO to the music to pick from.
+        /// Turning it off while the radio plays goes back to the game's music.</summary>
+        public static void SetRadioEnabled(bool on)
+        {
+            if (on == _radioEnabled) return;
+            _radioEnabled = on;
+            if (!on && _source == Source.Radio) SetSource(Source.Game);
+        }
+
+        /// <summary>"Name|URL" strings from the config into stations; a bad line is skipped.</summary>
+        public static List<RadioStation> ParseRadioStations(List<string> lines)
+        {
+            var stations = new List<RadioStation>();
+            if (lines == null) return stations;
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrEmpty(line)) continue;
+                int split = line.IndexOf('|');
+                if (split <= 0 || split >= line.Length - 1) continue;
+                stations.Add(new RadioStation(line.Substring(0, split).Trim(), line.Substring(split + 1).Trim()));
+            }
+            return stations;
+        }
+
+        /// <summary>The stations to pick from. The one that's on keeps its place when the list around
+        /// it changes, so play, NEXT and BACK go on from it.</summary>
+        public static void SetRadioStations(List<string> lines)
+        {
+            var stations = ParseRadioStations(lines);
+            RadioStream.SetStations(stations);
+            int at = _radioStation != null ? stations.FindIndex(s => s.Url == _radioStation.Url) : -1;
+            if (at >= 0) _radioIndex = at;
+        }
+
+        /// <summary>On: YOUR MUSIC and the radio pause when play starts and come back for the break.
+        /// Turning it off mid-play brings back music that was paused for this play.</summary>
         public static void SetPauseMyMusicDuringPlay(bool pause)
         {
             _pauseMineDuringPlay = pause;
-            if (pause || !_pausedForPlay) return;
+            if (pause) return;
+            if (_radioPausedForPlay)
+            {
+                _radioPausedForPlay = false;
+                if (_enabled && _source == Source.Radio && _radioStation != null) RadioStream.Start(_radioStation);
+            }
+            if (!_pausedForPlay) return;
             _pausedForPlay = false;
-            var now = WindowsMedia.Current;
+            var now = YourMedia;
             if (_enabled && now.HasSession && !now.IsPlaying)
             {
                 WindowsMedia.Send(MediaCommand.Play);
@@ -165,6 +247,7 @@ namespace PoncePuck.Keybinds
         {
             if (on == _enabled) return;
             _enabled = on;
+            if (on && !_arenaSound) ReattachSpeakers();
             if (on) WindowsMedia.Start();
             else
             {
@@ -178,11 +261,12 @@ namespace PoncePuck.Keybinds
         public static void Patch(Harmony h)
         {
             TryPatch(h, AccessTools.PropertyGetter(typeof(UIMusicPlayer), "ShouldBeVisible"), null, nameof(ShouldBeVisible_Postfix));
+            TryPatch(h, AccessTools.PropertyGetter(typeof(UIMusicPlayer), "ShowTransition"), null, nameof(ShowTransition_Postfix));
             TryPatch(h, AccessTools.Method(typeof(UIMusicPlayer), "Render"), nameof(Render_Prefix), nameof(Render_Postfix));
-            TryPatch(h, AccessTools.Method(typeof(MixerVolumes), "SetMusicVolume"), nameof(SetMusicVolume_Prefix), null);
             // Game music through play (PAUSE GAME MUSIC DURING PLAY off).
             TryPatch(h, AccessTools.Method(typeof(MusicPlayback), "ApplyMusicState", new[] { typeof(MusicState), typeof(bool) }),
                      nameof(ApplyMusicState_Prefix), null);
+            TryPatch(h, AccessTools.Method(typeof(MusicPlayback), "AttachSpeakers"), nameof(AttachSpeakers_Prefix), null);
             TryPatch(h, AccessTools.Method(typeof(MusicPlayback), "ClearPlayback"), nameof(ClearPlayback_Prefix), null);
             TryPatch(h, AccessTools.Method(typeof(MusicSession), "Server_PlayNextSong"), nameof(Server_PlayNextSong_Prefix), null);
         }
@@ -204,16 +288,18 @@ namespace PoncePuck.Keybinds
             if (!PoncePuck_Keybinds_ClientMod.IsModEnabled || !_enabled) return;
             try
             {
-                if (IsPauseMenuOpen) { __result = true; return; }
+                if (IsMenuOpen) { __result = true; return; }
                 // SONG POPUPS IN MATCHES off: down while playing (the game has the mouse). Menus
                 // and the pause menu still show it.
                 if (!SongPopupsInMatches && !GlobalStateManager.UIState.IsMouseRequired) { __result = false; return; }
-                if (_source == Source.Yours)
+                if (_source != Source.Game)
                 {
                     // Like the game does for its songs: up for a while after a change, and while hovered.
                     bool recent = VisibleUntilField != null && TimeManager.AppTime < (double)VisibleUntilField.GetValue(__instance);
                     bool hovered = PointerOverField != null && (bool)PointerOverField.GetValue(__instance);
-                    __result = YoursPresent(WindowsMedia.Current) && (recent || hovered);
+                    bool present = _source == Source.Radio
+                        ? RadioStream.Status == RadioStatus.Playing : YoursPresent(YourMedia);
+                    __result = present && (recent || hovered);
                     return;
                 }
                 var state = GlobalStateManager.MusicPlaybackState;
@@ -223,20 +309,30 @@ namespace PoncePuck.Keybinds
             catch { }
         }
 
-        // For YOUR MUSIC the toast shows that song, and the game's own drawing is skipped, so its
-        // song's name and cover never show in between.
+        // For YOUR MUSIC and RADIO the toast shows that music, and the game's own drawing is
+        // skipped, so its song's name and cover never show in between.
         private static bool Render_Prefix(UIMusicPlayer __instance)
         {
-            if (!_enabled || _source != Source.Yours || __instance != _ui || _name == null) return true;
-            _renderedYours = true;
-            RenderYours(__instance);
-            return false;
+            if (!_enabled || __instance != _ui || _name == null) return true;
+            if (_source == Source.Yours)
+            {
+                _renderedYours = true;
+                RenderYours(__instance);
+                return false;
+            }
+            if (_source == Source.Radio)
+            {
+                _renderedYours = true;
+                RenderRadio(__instance);
+                return false;
+            }
+            return true;
         }
 
         // Back on game music: give the game its song link and artist / link cycling again.
         private static void Render_Postfix(UIMusicPlayer __instance)
         {
-            if (__instance != _ui || _source == Source.Yours || !_renderedYours) return;
+            if (__instance != _ui || _source != Source.Game || !_renderedYours) return;
             _renderedYours = false;
             if (_link != null) _link.style.display = StyleKeyword.Null;
             var song = GlobalStateManager.MusicPlaybackState.Song;
@@ -247,8 +343,8 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                var now = ShownYours(WindowsMedia.Current);
-                _name.Text = !string.IsNullOrEmpty(now.Title) ? now.Title.ToUpper() : "YOUR MUSIC";
+                var now = ShownYours(YourMedia);
+                _name.Text = _notice ?? (!string.IsNullOrEmpty(now.Title) ? now.Title.ToUpper() : "YOUR MUSIC");
                 if (_artist != null) _artist.text = !string.IsNullOrEmpty(now.Artist) ? now.Artist.ToUpper() : AppName(now);
                 if (_cover != null)
                 {
@@ -261,10 +357,83 @@ namespace PoncePuck.Keybinds
             catch (Exception e) { Debug.LogWarning("[PPKB] Music toast render: " + e.Message); }
         }
 
-        // Game music goes quiet while your own music plays.
-        private static void SetMusicVolume_Prefix(ref float volume)
+        private static void RenderRadio(UIMusicPlayer __instance)
         {
-            if (_muteGameMusic) volume = 0f;
+            try
+            {
+                var station = RadioStream.Current;
+                string title = RadioStream.Title;
+                _name.Text = !string.IsNullOrEmpty(title) ? title.ToUpper()
+                    : station != null ? station.Name.ToUpper() : "RADIO";
+                if (_artist != null) _artist.text = station != null ? station.Name.ToUpper() : "INTERNET RADIO";
+                if (_cover != null && DefaultCoverField != null)
+                    _cover.Texture = (StyleBackground)DefaultCoverField.GetValue(__instance);
+                if (_link != null) _link.style.display = DisplayStyle.None;
+                if (_subtitle != null) { _subtitle.SetCycling(false); _subtitle.Show(0); }
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Music toast render: " + e.Message); }
+        }
+
+        // ---- the game's music speakers ----
+        // Game music goes quiet by muting its own speakers, not the music mixer: in an arena the
+        // music plays from the arena's speakers, and the music streamed in here goes through the
+        // same mixer, so muting the mixer would silence it too.
+
+        private static MusicOutput GameMusicOutput()
+        {
+            try
+            {
+                var am = Audio;
+                return am != null && am.Music != null && MusicOutputField != null
+                    ? MusicOutputField.GetValue(am.Music) as MusicOutput : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>The game's music speakers: the ones playing (active) or all of them.</summary>
+        private static List<AudioSource> GameMusicSources(bool active)
+        {
+            var output = GameMusicOutput();
+            var field = active ? ActiveSourcesField : AllSourcesField;
+            if (output == null || field == null) return new List<AudioSource>();
+            try
+            {
+                var list = field.GetValue(output) as List<AudioSource>;
+                return list != null ? new List<AudioSource>(list) : new List<AudioSource>();
+            }
+            catch { return new List<AudioSource>(); }
+        }
+
+        private static void MuteGameMusic(bool mute)
+        {
+            if (mute)
+            {
+                foreach (var source in GameMusicSources(false))
+                {
+                    if (source == null || source.mute) continue;
+                    source.mute = true;
+                    if (!_mutedGameSources.Contains(source)) _mutedGameSources.Add(source);
+                }
+            }
+            else if (_mutedGameSources.Count > 0)
+            {
+                foreach (var source in _mutedGameSources) if (source != null) source.mute = false;
+                _mutedGameSources.Clear();
+            }
+        }
+
+        // A game speaker's volume before the game's fades (MusicOutput keeps it once it has faded).
+        private static float BaseVolume(MusicOutput output, AudioSource source)
+        {
+            try
+            {
+                var volumes = BaseVolumesField != null && output != null
+                    ? BaseVolumesField.GetValue(output) as Dictionary<AudioSource, float> : null;
+                float volume;
+                if (volumes != null && volumes.TryGetValue(source, out volume)) return volume;
+            }
+            catch { }
+            return source.volume;
         }
 
         // ---- game music through play (PAUSE GAME MUSIC DURING PLAY off) ----
@@ -293,7 +462,24 @@ namespace PoncePuck.Keybinds
             catch { return false; }
         }
 
-        private static void ApplyMusicState_Prefix(MusicPlayback __instance, ref MusicState musicState, bool hasNewPosition)
+        private static bool ApplyMusicState_Prefix(MusicPlayback __instance, ref MusicState musicState, bool hasNewPosition)
+        {
+            if (_applyingHere) return true;
+            try
+            {
+                var here = Audio;
+                if (here != null && here.Music == __instance)
+                {
+                    NoteServerState(here, musicState, hasNewPosition);
+                    if (OwnSongsHere(here)) return false;
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Music toast: " + e.Message); }
+            KeepThroughPlay(__instance, ref musicState, hasNewPosition);
+            return true;
+        }
+
+        private static void KeepThroughPlay(MusicPlayback __instance, ref MusicState musicState, bool hasNewPosition)
         {
             try
             {
@@ -319,8 +505,14 @@ namespace PoncePuck.Keybinds
         {
             try
             {
-                if (!KeepsGameMusicThroughPlay || Phase != GamePhase.Play) return true;
                 var am = Audio;
+                // Own songs: joining a server doesn't stop the song, and after one comes the next.
+                if (!_applyingHere && am != null && am.Music == __instance && OwnSongsHere(am))
+                {
+                    if (__instance.HasSongEnded()) __instance.SelectNextSong();
+                    return false;
+                }
+                if (!KeepsGameMusicThroughPlay || Phase != GamePhase.Play) return true;
                 if (am == null || am.Music != __instance || !am.IsServerDriven || am.IsMusicServer) return true;
                 if (am.MusicState.Value.IsPlaying || !__instance.HasSongEnded() || !am.Library.HasSongs) return true;
                 __instance.SelectNextSong();
@@ -349,7 +541,7 @@ namespace PoncePuck.Keybinds
         {
             if (!_enabled || Phase != GamePhase.Play) return;
             var am = Audio;
-            if (am == null || am.Music == null || !am.IsServerDriven) return;
+            if (am == null || am.Music == null || !am.IsServerDriven || OwnSongsHere(am)) return;   // own songs: TickOwnSongs
             var server = am.MusicState.Value;
             if (server.IsPlaying || server.SongId.IsEmpty) return;   // the server isn't pausing it for play
             bool audible = GlobalStateManager.MusicPlaybackState.IsPlaying;
@@ -375,17 +567,6 @@ namespace PoncePuck.Keybinds
             return now.HasSession || Time.unscaledTime - _yoursSeenAt < YoursQuietSeconds;
         }
 
-        // The pause menu itself, not a PLAYER QOL window opened over it (the toast would sit on
-        // top of the window's corner).
-        private static bool IsPauseMenuOpen
-        {
-            get
-            {
-                return GlobalStateManager.UINavigation.Screen == UIScreen.PauseMenu
-                    && !PoncePuck.Compat.MouseCapture.IsHeld;
-            }
-        }
-
         // Notes each new song for BACK. BACK drops the current song from the list before it plays
         // the previous one; the current one stays "seen", so it isn't noted again in between.
         private static void TrackSong(Song song)
@@ -406,8 +587,10 @@ namespace PoncePuck.Keybinds
             var state = GlobalStateManager.MusicPlaybackState;
             TrackSong(state.Song);
 
-            var now = WindowsMedia.Current;
+            var now = YourMedia;
             UpdateSource(now);
+            UpdateRadioOutput();
+            TickOwnSongs(state);
 
             var ui = PoncePuck.Compat.Game.View<UIMusicPlayer>();
             if (ui == null || !ui.IsInitialized) return;
@@ -426,6 +609,12 @@ namespace PoncePuck.Keybinds
                 playing = now.HasSession ? now.IsPlaying || now.Status == MediaStatus.Changing : _shownPlaying ?? false;
                 UpdateYoursDisplay(now);
             }
+            else if (_source == Source.Radio)
+            {
+                canControl = RadioStream.Stations.Count > 0;
+                playing = RadioStream.Status == RadioStatus.Playing;
+                UpdateRadioDisplay();
+            }
             else
             {
                 canControl = state.HasSongs && (mode == Mode.Local || mode == Mode.Host);
@@ -435,33 +624,51 @@ namespace PoncePuck.Keybinds
             SetShown(_back.parent, canControl);
             SetShown(_playPause.parent, canControl);
             SetShown(_next.parent, canControl);
-            // Settings only while the mouse is free to click it (menus, pause menu). It comes out of
-            // the row otherwise, so NEXT stays the row's last button for the theme's spacing.
-            SetInRow(_settingsBox, _controls, GlobalStateManager.UIState.IsMouseRequired);
+            UpdateShuffle(now, canControl);
+            if (mode == Mode.Local || mode == Mode.Host) KeepOrder(am, state.Song);
+            UpdateTab();
+            UpdateControls();
+
             if (_shownPlaying != playing)
             {
                 _shownPlaying = playing;
                 _playPause.Texture = new StyleBackground(playing ? PauseIcon : PlayIcon);
             }
 
-            bool paused = IsPauseMenuOpen;
+            UpdateProgress(now, am, mode, state.Song);
+
+            bool paused = IsMenuOpen;
             SetShown(_extras, paused);
             if (paused)
             {
                 GameUI.SetPrimary(_pickGame, _source == Source.Game);
                 GameUI.SetPrimary(_pickSpotify, _source == Source.Yours && now.IsSpotify);
                 GameUI.SetPrimary(_pickYouTube, _source == Source.Yours && !now.IsSpotify);
+                GameUI.SetPrimary(_pickRadio, _source == Source.Radio);
+                SetShown(_pickSpotify.parent, _spotifyOn);
+                SetShown(_pickYouTube.parent, _youTubeOn);
+                SetShown(_pickRadio.parent, _radioEnabled);
                 SyncVolume(now);
             }
-            if (paused != _wasPauseMenuOpen)
+            if (paused != _wasMenuOpen)
             {
-                _wasPauseMenuOpen = paused;
+                _wasMenuOpen = paused;
                 KeepAbovePauseMenu(paused);
             }
         }
 
-        // The slider shows the volume of the music that is on: the game's music volume setting, or
-        // the app's level in the Windows volume mixer. Greyed out while the app has no audio to set.
+        // The buttons are there while the mouse is free (menus, pause menu), not while the game has it.
+        private static void UpdateControls()
+        {
+            // On its way out it stays as it was: closing the pause menu takes the mouse away at once,
+            // and the toast would fall together while it is still sliding off.
+            if (!_ui.IsVisible && _view.style.display.value != DisplayStyle.None) return;
+            SetShown(_controls, GlobalStateManager.UIState.IsMouseRequired);
+        }
+
+        // The slider shows the volume of the music that is on: the game's music volume setting (game
+        // music and RADIO), or the app's level in the Windows volume mixer (YOUR MUSIC). Greyed out
+        // while the app has no audio to set.
         private static void SyncVolume(NowPlaying now)
         {
             if (_volume == null) return;
@@ -495,23 +702,25 @@ namespace PoncePuck.Keybinds
             var before = _source;
             if (yoursPlaying && !_yoursWasPlaying && (SwitchToMyMusic || time < _switchOnPlayUntil))
             {
-                _source = Source.Yours;
                 _switchOnPlayUntil = 0f;
+                SetSource(Source.Yours);
             }
-            if (!YoursPresent(now)) { _source = Source.Game; _pausedForPlay = false; _lastYours = null; }
+            // RADIO keeps the toast until the user picks something else (even if the app is closed).
+            if (_source != Source.Radio && !YoursPresent(now)) { SetSource(Source.Game); _pausedForPlay = false; _lastYours = null; }
             _yoursWasPlaying = yoursPlaying;
             if (_source != before) { _volumeChangedAt = -100f; Redraw(true); }
 
             FollowGamePhase(now, yoursOn);
 
             // Only music the toast is following quiets the game's; other media is left alone.
-            bool mute = _source == Source.Yours
-                && (yoursOn || time < _expectYoursUntil || !GameMusicWhenMinePaused);
-            if (_muteGameMusic != mute)
-            {
-                _muteGameMusic = mute;
-                ReapplyMusicVolume();
-            }
+            bool radioOn = _source == Source.Radio
+                && (RadioStream.Status == RadioStatus.Playing || RadioStream.Status == RadioStatus.Connecting);
+            // A paused radio is quiet like paused YOUR MUSIC; one that failed gives the game's back.
+            bool radioQuiet = _source == Source.Radio && !GameMusicWhenMinePaused
+                && RadioStream.Status != RadioStatus.Failed;
+            // Every frame: an arena swaps the game's speakers when it loads.
+            MuteGameMusic(radioOn || radioQuiet
+                || (_source == Source.Yours && (yoursOn || time < _expectYoursUntil || !GameMusicWhenMinePaused)));
         }
 
         // The game stops its music for the Play phase and plays it in every break (warmup,
@@ -530,14 +739,27 @@ namespace PoncePuck.Keybinds
                     WindowsMedia.Send(MediaCommand.Pause);
                     _pausedForPlay = true;
                 }
-            }
-            else if (_pausedForPlay)
-            {
-                _pausedForPlay = false;
-                if (now.HasSession && !now.IsPlaying)
+                if (_source == Source.Radio && _pauseMineDuringPlay && RadioStream.Status == RadioStatus.Playing)
                 {
-                    WindowsMedia.Send(MediaCommand.Play);
-                    ExpectYours();
+                    RadioStream.Stop();
+                    _radioPausedForPlay = true;
+                }
+            }
+            else
+            {
+                if (_pausedForPlay)
+                {
+                    _pausedForPlay = false;
+                    if (now.HasSession && !now.IsPlaying)
+                    {
+                        WindowsMedia.Send(MediaCommand.Play);
+                        ExpectYours();
+                    }
+                }
+                if (_radioPausedForPlay)
+                {
+                    _radioPausedForPlay = false;
+                    if (_radioStation != null) RadioStream.Start(_radioStation);
                 }
             }
         }
@@ -577,6 +799,19 @@ namespace PoncePuck.Keybinds
             if (_subtitle != null && _subtitle.ActiveIndex != 0) _subtitle.Show(0);
         }
 
+        // Refresh the toast when RADIO's song title changes.
+        private static void UpdateRadioDisplay()
+        {
+            string title = RadioStream.Title ?? string.Empty;
+            if (title != _radioKey)
+            {
+                _radioKey = title;
+                Redraw(true);
+            }
+            // The game shows its song's link when the artist line is hovered; nothing to link here.
+            if (_subtitle != null && _subtitle.ActiveIndex != 0) _subtitle.Show(0);
+        }
+
         // Re-render the toast; optionally show it for a while like a new game song does.
         private static void Redraw(bool show)
         {
@@ -585,16 +820,6 @@ namespace PoncePuck.Keybinds
             {
                 if (show && ShowTemporarilyMethod != null) ShowTemporarilyMethod.Invoke(_ui, null);
                 if (MarkDirtyMethod != null) MarkDirtyMethod.Invoke(_ui, null);
-            }
-            catch { }
-        }
-
-        private static void ReapplyMusicVolume()
-        {
-            try
-            {
-                var am = Audio;
-                if (am != null && am.Mixer != null) am.Mixer.SetMusicVolume(SettingsManager.MusicVolume);
             }
             catch { }
         }
@@ -612,7 +837,14 @@ namespace PoncePuck.Keybinds
             _yoursSeenAt = -100f;
             _lastYours = null;
             _switchOnPlayUntil = 0f;
-            if (_muteGameMusic) { _muteGameMusic = false; ReapplyMusicVolume(); }
+            StopOwnSongs();
+            GiveBackSpeakers();
+            RadioStream.Stop();
+            DestroyStreamOutput();
+            _radioStation = null;
+            _radioPausedForPlay = false;
+            _radioKey = null;
+            MuteGameMusic(false);
             if (_yoursCover != null) UnityEngine.Object.Destroy(_yoursCover);
             _yoursCover = null;
             _yoursCoverVersion = -1;
@@ -626,16 +858,20 @@ namespace PoncePuck.Keybinds
                 foreach (var e in _added) e.RemoveFromHierarchy();
                 if (_gameNextContainer != null) _gameNextContainer.style.display = StyleKeyword.Null;
                 if (_link != null) _link.style.display = StyleKeyword.Null;
+                if (_controls != null) _controls.style.display = StyleKeyword.Null;
             }
             catch { }
             bool redraw = _ui != null;
             _added.Clear();
             _view = null; _gameNextContainer = null;
-            _back = _playPause = _next = _settings = null; _controls = _settingsBox = null;
+            _shuffle = _back = _playPause = _next = _settings = null;
+            ClearTab(); _controls = null;
             _pickGame = _pickSpotify = _pickYouTube = null;
             _extras = null; _volume = null; _shownPlaying = null;
+            ClearProgress();
+            _pickGame = _pickSpotify = _pickYouTube = _pickRadio = null;
             _name = null; _artist = null; _cover = null; _subtitle = null; _link = null;
-            _userPausedLocal = false; _wasPauseMenuOpen = false; _shownKey = null;
+            _userPausedLocal = false; _wasMenuOpen = false; _shownKey = null;
             if (redraw) { Redraw(false); _ui = null; }
         }
 
@@ -670,16 +906,18 @@ namespace PoncePuck.Keybinds
 
                 // Ours go after the game's (hidden) NEXT so the last visible one keeps the
                 // theme's last-child spacing.
+                _shuffle = IconButton(template, gameNext, new StyleBackground(ShuffleIcon), OnShuffle, controls);
                 _back = IconButton(template, gameNext, skipNext, OnBack, controls);
                 MirrorIcon(_back);
                 _playPause = IconButton(template, gameNext, new StyleBackground(PlayIcon), OnPlayPause, controls);
                 _next = IconButton(template, gameNext, skipNext, OnNext, controls);
                 _settings = IconButton(template, gameNext, new StyleBackground(SettingsIcon), OpenSettings, controls);
-                if (_back == null || _playPause == null || _next == null || _settings == null) { Cleanup(); return; }
+                if (_shuffle == null || _back == null || _playPause == null || _next == null || _settings == null) { Cleanup(); return; }
                 _controls = controls;
-                _settingsBox = RowChild(_settings, controls);
                 _gameNextContainer.style.display = DisplayStyle.None;
 
+                BuildTab(player);
+                BuildProgress(player);
                 BuildExtras(ui, player, template);
                 if (_source == Source.Yours) Redraw(false);
             }
@@ -716,8 +954,9 @@ namespace PoncePuck.Keybinds
             _pickGame = TextButton(template, "GAME", default(StyleBackground), PickGameMusic, row);
             _pickSpotify = TextButton(template, "SPOTIFY", spotifyIcon, PickSpotify, row);
             _pickYouTube = TextButton(template, "YOUTUBE", new StyleBackground(YouTubeMusicIcon), PickYouTubeMusic, row);
-            for (int i = 0; i < row.childCount - 1; i++) row[i].style.marginRight = 8;
-            for (int i = 1; i < row.childCount; i++) row[i].style.flexShrink = 0;
+            _pickRadio = TextButton(template, "RADIO", default(StyleBackground), PickRadio, row);
+            // Spacing on the left of each button, so hiding RADIO (the last one) leaves no gap.
+            for (int i = 1; i < row.childCount; i++) { row[i].style.marginLeft = 8; row[i].style.flexShrink = 0; }
             _extras.Add(row);
 
             player.Add(_extras);
@@ -774,25 +1013,134 @@ namespace PoncePuck.Keybinds
             if (e.style.display.value != want || e.style.display.keyword != StyleKeyword.Undefined) e.style.display = want;
         }
 
-        // Put a button into the row, or take it out (not just hide it, so :last-child spacing follows).
-        private static void SetInRow(UITK.VisualElement e, UITK.VisualElement row, bool shown)
-        {
-            if (e == null || row == null) return;
-            if (shown && e.parent != row) row.Add(e);
-            else if (!shown && e.parent == row) e.RemoveFromHierarchy();
-        }
-
-        // The ancestor of e that sits directly in the row (its template container).
-        private static UITK.VisualElement RowChild(UITK.VisualElement e, UITK.VisualElement row)
-        {
-            while (e != null && e.parent != row) e = e.parent;
-            return e;
-        }
-
         private static void Safe(Action action)
         {
             try { action(); }
             catch (Exception e) { Debug.LogWarning("[PPKB] Music toast: " + e.Message); }
+        }
+
+        // ------------------------------------------------------------------ radio output
+
+        // Every frame: keep the in-game speakers for RADIO in step with the game's own.
+        private static void UpdateRadioOutput()
+        {
+            if (_source != Source.Radio || RadioStream.Status != RadioStatus.Playing) { DestroyStreamOutput(); return; }
+            int rate = RadioStream.SampleRate > 0 ? RadioStream.SampleRate : 44100;
+            if (_feed == null || _feed.Rate != rate)
+            {
+                DestroyStreamOutput();
+                _feed = new RadioFeed(rate);
+            }
+            if (MirrorGameSpeakers()) _feed.Restart();
+            if (_feed.Fill(_streamSpeakers)) _feed.Play(_streamSpeakers);
+        }
+
+        // One stream speaker per game music speaker, set up the same way (mixer group, position in
+        // the arena, 3D settings, volume), so the music sounds like the game's own and the game's
+        // music volume applies to it. Rebuilt when the game's speakers change (an arena loads);
+        // true when that happened.
+        private static bool MirrorGameSpeakers()
+        {
+            var output = GameMusicOutput();
+            var sources = GameMusicSources(true);
+            sources.RemoveAll(s => s == null);
+
+            bool same = _streamSpeakers.Count > 0 && _streamSpeakers.TrueForAll(s => s != null)
+                        && sources.Count == _mirroredSources.Count;
+            for (int i = 0; same && i < sources.Count; i++) same = sources[i] == _mirroredSources[i];
+            if (same)
+            {
+                // A fallback speaker (no game speakers found) follows the music volume by hand.
+                if (sources.Count == 0) _streamSpeakers[0].volume = SettingsManager.MusicVolume;
+                return false;
+            }
+
+            DestroyStreamSpeakers();
+            _mirroredSources.AddRange(sources);
+            try
+            {
+                if (sources.Count == 0)
+                {
+                    // No game speakers to copy: one plain speaker on the music volume.
+                    var speaker = NewStreamSpeaker(null);
+                    speaker.volume = SettingsManager.MusicVolume;
+                    UnityEngine.Object.DontDestroyOnLoad(speaker.gameObject);
+                    AddStreamSpeaker(speaker);
+                    return true;
+                }
+                foreach (var source in sources)
+                {
+                    var speaker = NewStreamSpeaker(source.transform);
+                    speaker.outputAudioMixerGroup = source.outputAudioMixerGroup;
+                    speaker.spatialBlend = source.spatialBlend;
+                    speaker.spatialize = source.spatialize;
+                    speaker.panStereo = source.panStereo;
+                    speaker.spread = source.spread;
+                    speaker.dopplerLevel = 0f;   // it changes the speed, and the speakers have to stay in step
+                    speaker.reverbZoneMix = source.reverbZoneMix;
+                    speaker.priority = source.priority;
+                    speaker.rolloffMode = source.rolloffMode;
+                    speaker.minDistance = source.minDistance;
+                    speaker.maxDistance = source.maxDistance;
+                    if (source.rolloffMode == AudioRolloffMode.Custom)
+                        speaker.SetCustomCurve(AudioSourceCurveType.CustomRolloff, source.GetCustomCurve(AudioSourceCurveType.CustomRolloff));
+                    speaker.bypassEffects = source.bypassEffects;
+                    speaker.bypassListenerEffects = source.bypassListenerEffects;
+                    speaker.bypassReverbZones = source.bypassReverbZones;
+                    speaker.volume = BaseVolume(output, source);
+                    AddStreamSpeaker(speaker);
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Music toast stream speakers: " + e.Message); }
+            return true;
+        }
+
+        private static AudioSource NewStreamSpeaker(Transform parent)
+        {
+            var gameObject = new GameObject("PQ_MusicStream");
+            if (parent != null) gameObject.transform.SetParent(parent, false);
+            var speaker = gameObject.AddComponent<AudioSource>();
+            speaker.playOnAwake = false;
+            speaker.spatialBlend = 0f;
+            return speaker;
+        }
+
+        private static void AddStreamSpeaker(AudioSource speaker)
+        {
+            speaker.clip = _feed.Clip;
+            speaker.loop = true;
+            _streamSpeakers.Add(speaker);
+        }
+
+        private static void DestroyStreamSpeakers()
+        {
+            foreach (var speaker in _streamSpeakers)
+            {
+                if (speaker == null) continue;
+                try
+                {
+                    speaker.Stop();
+                    UnityEngine.Object.Destroy(speaker.gameObject);
+                }
+                catch { }
+            }
+            _streamSpeakers.Clear();
+            _mirroredSources.Clear();
+        }
+
+        // Another output device (headphones plugged in): Unity stops every speaker and empties clips
+        // made in code. The next frame makes new ones, and the radio goes on.
+        internal static void OnAudioDeviceChanged(bool deviceWasChanged)
+        {
+            Safe(DestroyStreamOutput);
+        }
+
+        private static void DestroyStreamOutput()
+        {
+            if (_feed == null && _streamSpeakers.Count == 0) return;
+            DestroyStreamSpeakers();
+            if (_feed != null && _feed.Clip != null) UnityEngine.Object.Destroy(_feed.Clip);
+            _feed = null;
         }
 
         // The root layout has the toast after the scene dim and the pause menu, so it already draws
@@ -829,7 +1177,7 @@ namespace PoncePuck.Keybinds
 
         private static void PickGameMusic()
         {
-            var now = WindowsMedia.Current;
+            var now = YourMedia;
             if (now.IsPlaying) WindowsMedia.Send(MediaCommand.Pause);
             // Pausing takes a moment to show up; don't let the "still playing" reading switch back.
             _yoursWasPlaying = true;
@@ -843,7 +1191,7 @@ namespace PoncePuck.Keybinds
 
         private static void PickSpotify()
         {
-            var now = WindowsMedia.Current;
+            var now = YourMedia;
             if (now.HasSession && now.IsSpotify) UseYours(now);
             // The desktop app registers the spotify: link type; without it, open the web player.
             else OpenToPlay(HasLinkType("spotify") ? "spotify:" : "https://open.spotify.com");
@@ -851,7 +1199,7 @@ namespace PoncePuck.Keybinds
 
         private static void PickYouTubeMusic()
         {
-            var now = WindowsMedia.Current;
+            var now = YourMedia;
             // A browser's media session doesn't say which site it is, so any non-Spotify one counts.
             if (now.HasSession && !now.IsSpotify) UseYours(now);
             else OpenToPlay("https://music.youtube.com");
@@ -865,11 +1213,11 @@ namespace PoncePuck.Keybinds
             Application.OpenURL(url);
         }
 
-        // The toast's settings button: PLAYER QOL on its SETTINGS tab, where MUSIC is.
+        // The toast's settings button: PLAYER QOL on its MUSIC tab, with the options out.
         private static void OpenSettings()
         {
             var runner = KeybindRunner.Instance;
-            if (runner != null) runner.OpenSettingsTab();
+            if (runner != null) runner.OpenMusicOptions();
         }
 
         private static void UseYours(NowPlaying now)
@@ -879,11 +1227,58 @@ namespace PoncePuck.Keybinds
             SetSource(Source.Yours);
         }
 
+        // RADIO: pause the app if it is playing (as GAME MUSIC does), then start the station.
+        private static void PickRadio()
+        {
+            if (!_radioEnabled) return;
+            if (RadioStream.Stations.Count == 0) { OpenSettings(); return; }   // where stations are found
+            var now = YourMedia;
+            if (now.IsPlaying) WindowsMedia.Send(MediaCommand.Pause);
+            _yoursWasPlaying = true;
+            _pausedForPlay = false;
+            _expectYoursUntil = 0f;
+            _yoursOnAt = -100f;
+            _ignoreYoursUntil = Time.unscaledTime + 1.5f;
+            _switchOnPlayUntil = 0f;
+            SetSource(Source.Radio);
+            StartRadio(_radioIndex);
+        }
+
+        private static void StartRadio(int index)
+        {
+            var stations = RadioStream.Stations;
+            if (stations.Count == 0) return;
+            _radioIndex = ((index % stations.Count) + stations.Count) % stations.Count;
+            _radioStation = stations[_radioIndex];
+            _radioKey = null;
+            _radioPausedForPlay = false;
+            RadioStream.Start(_radioStation);
+        }
+
+        /// <summary>Play one of the saved stations now (TUNE in the settings).</summary>
+        public static void TuneTo(string url)
+        {
+            if (!_enabled || !_radioEnabled) return;
+            var stations = RadioStream.Stations;
+            for (int i = 0; i < stations.Count; i++)
+            {
+                if (stations[i].Url != url) continue;
+                _radioIndex = i;
+                PickRadio();
+                return;
+            }
+        }
+
         private static void SetSource(Source source)
         {
             if (_source == source) return;
+            // Leaving a music also stops what only it was playing.
+            if (_source == Source.Radio) RadioStream.Stop();
+            _radioPausedForPlay = false;
+            DestroyStreamOutput();
             _source = source;
             _shownKey = null;
+            _radioKey = null;
             _shownPlaying = null;
             _volumeChangedAt = -100f;   // the slider shows the new music's volume straight away
             Redraw(true);
@@ -924,17 +1319,24 @@ namespace PoncePuck.Keybinds
         {
             if (am == null || am.Music == null || am.Session == null) return Mode.None;
             if (am.IsMusicServer) return Mode.Host;
-            if (am.IsServerDriven) return Mode.Remote;
+            if (am.IsServerDriven && !OwnSongsHere(am)) return Mode.Remote;
             return Mode.Local;
         }
 
         private static void OnPlayPause()
         {
+            if (_source == Source.Radio)
+            {
+                _radioPausedForPlay = false;
+                if (RadioStream.Status == RadioStatus.Playing) RadioStream.Stop();
+                else StartRadio(_radioIndex);
+                return;
+            }
             if (_source == Source.Yours)
             {
                 // The player's own choice wins over following the game's breaks.
                 _pausedForPlay = false;
-                if (!WindowsMedia.Current.IsPlaying) ExpectYours();
+                if (!YourMedia.IsPlaying) ExpectYours();
                 WindowsMedia.Send(MediaCommand.TogglePlayPause);
                 return;
             }
@@ -949,7 +1351,7 @@ namespace PoncePuck.Keybinds
                     }
                     else
                     {
-                        _userPausedLocal = false;
+                        WantLocalMusic(am);
                         bool loading = LoadSongCoroutineField.GetValue(am.Music) != null;
                         // While a song loads, un-pausing is enough: it starts once it is ready.
                         if (loading || !am.Music.TryContinue())
@@ -977,6 +1379,7 @@ namespace PoncePuck.Keybinds
 
         private static void OnNext()
         {
+            if (_source == Source.Radio) { StartRadio(_radioIndex + 1); return; }
             if (_source == Source.Yours) { ExpectYours(); WindowsMedia.Send(MediaCommand.Next); return; }
             var am = Audio;
             var mode = ModeOf(am);
@@ -992,9 +1395,9 @@ namespace PoncePuck.Keybinds
             {
                 case Mode.Local:
                     // A skip plays the next song even when paused.
-                    _userPausedLocal = false;
+                    WantLocalMusic(am);
                     IsPausedField.SetValue(am.Music, false);
-                    am.Music.Next();
+                    am.Music.SelectNextSong();
                     break;
                 case Mode.Host:
                     am.Session.Server_PlayNextSong();
@@ -1004,6 +1407,7 @@ namespace PoncePuck.Keybinds
 
         private static void OnBack()
         {
+            if (_source == Source.Radio) { StartRadio(_radioIndex - 1); return; }
             if (_source == Source.Yours) { ExpectYours(); WindowsMedia.Send(MediaCommand.Previous); return; }
             var am = Audio;
             var mode = ModeOf(am);
@@ -1013,10 +1417,8 @@ namespace PoncePuck.Keybinds
             // Nothing before it: start this song again.
             var current = GlobalStateManager.MusicPlaybackState.Song;
             if (current == null) return;
-            if (host) am.Session.Server_Seek(0f); // reloads it when the start is no longer buffered
-            // The game keeps only the last 15 seconds of a song decoded, so seeking back to the
-            // start plays the wrong part; load the song again instead.
-            else PlaySong(am, current, false);
+            if (host) am.Session.Server_Seek(0f);
+            else { WantLocalMusic(am); PlayAt(am, current, 0f, true); }
         }
 
         /// <summary>Play the song before the current one, if it is still in the library.</summary>
@@ -1047,10 +1449,17 @@ namespace PoncePuck.Keybinds
             }
             // Local: make it the library's next song, then skip to it (plays even when paused).
             if (!MakeNextSong(am.Library, song)) return false;
-            _userPausedLocal = false;
+            WantLocalMusic(am);
             IsPausedField.SetValue(am.Music, false);
             am.Music.SelectNextSong();
             return true;
+        }
+
+        // The player asked for music: own songs then also play on if play is under way.
+        private static void WantLocalMusic(AudioManager am)
+        {
+            _userPausedLocal = false;
+            _ownPlayThrough = OwnSongsHere(am) && Phase == GamePhase.Play;
         }
 
         private static bool MakeNextSong(SongLibrary library, Song song)
@@ -1175,17 +1584,106 @@ namespace PoncePuck.Keybinds
         }
     }
 
+    /// <summary>RADIO as one short AudioClip that is played round and round while the music is
+    /// written into it just ahead, as the game does with its songs. All speakers (an arena has
+    /// four) play this one clip and are started together, so they are one sound; a clip each would
+    /// be the same music several times, a moment apart.</summary>
+    internal sealed class RadioFeed
+    {
+        private const int ClipSeconds = 10, AheadSeconds = 3;
+
+        public readonly int Rate;
+        public readonly AudioClip Clip;
+        public bool Started { get; private set; }
+
+        private readonly int _size;          // the clip's length in samples
+        private readonly float[] _chunk;     // a twentieth of a second, stereo
+        private long _played, _written;      // samples since the start
+        private int _at;                     // where in the clip the speakers were last seen
+        private double _startsAt;
+        private float _checkedAt;
+
+        public RadioFeed(int rate)
+        {
+            Rate = rate;
+            _size = rate * ClipSeconds;
+            _chunk = new float[rate / 20 * 2];
+            Clip = AudioClip.Create("PQ_Radio", _size, 2, rate, false);
+        }
+
+        /// <summary>Other speakers: begin again with what the station sends next.</summary>
+        public void Restart()
+        {
+            Started = false;
+            _played = _written = 0;
+            _at = 0;
+        }
+
+        /// <summary>Every frame: write what the station has sent. True once there is enough to start.</summary>
+        public bool Fill(List<AudioSource> speakers)
+        {
+            if (Started && speakers.Count > 0 && speakers[0] != null) Follow(speakers);
+            if (_written < _played) _written = _played;     // the game stood still for longer than was written
+            while (_written - _played < Rate * AheadSeconds && RadioStream.Read(_chunk)) Write();
+            if (!Started) return _written >= Rate;
+            // The station has stopped sending: silence, or the old music would come round again.
+            if (_written - _played < Rate / 4)
+            {
+                Array.Clear(_chunk, 0, _chunk.Length);
+                while (_written - _played < Rate / 2) Write();
+            }
+            return false;
+        }
+
+        /// <summary>Start all speakers at the same moment, from the start of the clip.</summary>
+        public void Play(List<AudioSource> speakers)
+        {
+            Started = true;
+            _startsAt = AudioSettings.dspTime + 0.1;
+            foreach (var speaker in speakers) if (speaker != null) speaker.PlayScheduled(_startsAt);
+        }
+
+        private void Follow(List<AudioSource> speakers)
+        {
+            if (AudioSettings.dspTime < _startsAt) return;
+            int at = speakers[0].timeSamples;
+            int moved = at - _at;
+            if (moved < 0) moved += _size;                  // came round
+            if (moved > _size / 2 && Time.unscaledDeltaTime < 1f) return;   // not a real step
+            _played += moved;
+            _at = at;
+            if (Time.unscaledTime - _checkedAt < 2f) return;
+            _checkedAt = Time.unscaledTime;
+            for (int i = 1; i < speakers.Count; i++)
+            {
+                if (speakers[i] == null || !speakers[i].isPlaying) continue;
+                int apart = Mathf.Abs(speakers[i].timeSamples - speakers[0].timeSamples);
+                if (Mathf.Min(apart, _size - apart) > Rate / 50) speakers[i].timeSamples = speakers[0].timeSamples;
+            }
+        }
+
+        private void Write()
+        {
+            Clip.SetData(_chunk, (int)(_written % _size));  // goes on at the start when it reaches the end
+            _written += _chunk.Length / 2;
+        }
+    }
+
     /// <summary>Drives <see cref="MusicToast"/> each frame and runs the Windows media session reader.</summary>
     internal sealed class MusicToastRunner : MonoBehaviour
     {
         private void OnEnable()
         {
             WindowsMedia.Logger = message => Debug.LogWarning(message);
+            RadioStream.Logger = message => Debug.LogWarning(message);
+            RadioDirectory.Logger = message => Debug.LogWarning(message);
+            AudioSettings.OnAudioConfigurationChanged += MusicToast.OnAudioDeviceChanged;
             if (MusicToast.Enabled) WindowsMedia.Start();
         }
 
         private void OnDisable()
         {
+            AudioSettings.OnAudioConfigurationChanged -= MusicToast.OnAudioDeviceChanged;
             WindowsMedia.Stop();
             MusicToast.Remove();
         }

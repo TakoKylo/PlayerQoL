@@ -157,7 +157,8 @@ namespace PoncePuck.Keybinds
             if (s.Equals("LALT", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.LeftAlt; return true; }
             if (s.Equals("RALT", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.RightAlt; return true; }
 
-            if (Enum.TryParse<KeyCode>(s, true, out key)) return IsAllowedKey(key);
+            // Enum.TryParse also reads numbers ("45" as whatever key has that code): those aren't keys.
+            if (!char.IsDigit(s[0]) && Enum.TryParse<KeyCode>(s, true, out key)) return IsAllowedKey(key);
             return false;
         }
 
@@ -273,39 +274,33 @@ namespace PoncePuck.Keybinds
             return list;
         }
 
-        // "/cmd:Ctrl+K, Shift+P"
+        // "/cmd:Ctrl+K, Shift+P", or "/cmd:" for one without a key yet
         private static bool ParseCommandEntryMulti(string entry, out string cmd, out List<string> specs)
         {
             cmd = null; specs = new List<string>();
             if (string.IsNullOrWhiteSpace(entry)) return false;
             var s = entry.Trim();
-            
-            // Find the colon that separates command from keybinds
-            // Format: "/command:keybind1, keybind2" - find first colon after initial slash
-            int colonIdx = s.IndexOf(':');
-            if (colonIdx <= 0 || colonIdx >= s.Length - 1) return false;
 
-            cmd = s.Substring(0, colonIdx).Trim();
-            if (!cmd.StartsWith("/")) cmd = "/" + cmd.TrimStart('/');
-            var rhs = s.Substring(colonIdx + 1).Trim();
-
-            specs = ParseCSVChords(rhs);
-            return specs.Count > 0;
+            // The keys come after the last colon: a chord never has one in it, but the command's text
+            // can ("/msg gg: well played"). If what follows it isn't keys, it is part of the text.
+            int colonIdx = s.LastIndexOf(':');
+            if (colonIdx == 0) return false;
+            if (colonIdx > 0) specs = ParseCSVChords(s.Substring(colonIdx + 1));
+            cmd = specs.Count > 0 || colonIdx == s.Length - 1 ? s.Substring(0, colonIdx).Trim() : s;
+            if (!cmd.StartsWith("/")) cmd = "/" + cmd;
+            return true;
         }
 
-        // "some text|Ctrl+U, Alt+U"
+        // "some text|Ctrl+U, Alt+U", or "some text|" for one without a key yet
         private static bool ParsePrefillEntryMulti(string entry, out string text, out List<string> specs)
         {
             text = null; specs = new List<string>();
             if (string.IsNullOrWhiteSpace(entry)) return false;
             int sep = entry.LastIndexOf('|');
-            if (sep <= 0 || sep >= entry.Length - 1) return false;
-
-            text = entry.Substring(0, sep);
-            var rhs = entry.Substring(sep + 1);
-
-            specs = ParseCSVChords(rhs);
-            return specs.Count > 0;
+            if (sep == 0) return false;
+            if (sep > 0) specs = ParseCSVChords(entry.Substring(sep + 1));
+            text = specs.Count > 0 || sep == entry.Length - 1 ? entry.Substring(0, sep) : entry;
+            return true;
         }
 
         // equality helpers (case-insensitive by parsed chord)

@@ -29,7 +29,7 @@ namespace PoncePuck.Keybinds
     /// <summary>One reading of the current media session. Immutable.</summary>
     internal sealed class NowPlaying
     {
-        public static readonly NowPlaying None = new NowPlaying(null, null, null, MediaStatus.Closed, null, 0, -1f);
+        public static readonly NowPlaying None = new NowPlaying(null, null, null, MediaStatus.Closed, null, 0, -1f, 0, 0, DateTime.MinValue, false, false, false, false);
 
         public readonly string App;       // the app's id, e.g. "Spotify.exe", "Chrome", "MSEdge"
         public readonly string Title;
@@ -38,11 +38,33 @@ namespace PoncePuck.Keybinds
         public readonly byte[] Cover;     // PNG / JPEG bytes, or null
         public readonly int CoverVersion; // changes whenever Cover does
         public readonly float Volume;     // the app's volume 0-1, or -1 when no audio of it was found
+        public readonly double Duration;  // the song's length in seconds, or 0 when the app doesn't say
+        public readonly bool CanSeek;
+        public readonly bool CanShuffle, Shuffled;
+        public readonly bool ShuffleOnPage; // YouTube Music: a button to press (YouTubeShuffle), its state isn't known
+        private readonly double _position; // seconds, as of _positionAt
+        private readonly DateTime _positionAt;
 
-        public NowPlaying(string app, string title, string artist, MediaStatus status, byte[] cover, int coverVersion, float volume)
+        public NowPlaying(string app, string title, string artist, MediaStatus status, byte[] cover, int coverVersion, float volume,
+                          double position, double duration, DateTime positionAt, bool canSeek,
+                          bool canShuffle, bool shuffled, bool shuffleOnPage)
         {
             App = app; Title = title; Artist = artist; Status = status; Cover = cover; CoverVersion = coverVersion;
             Volume = volume;
+            _position = position; Duration = duration; _positionAt = positionAt; CanSeek = canSeek;
+            CanShuffle = canShuffle; Shuffled = shuffled; ShuffleOnPage = shuffleOnPage;
+        }
+
+        /// <summary>Where the song is now, in seconds. Apps report it now and then; while playing it
+        /// moves on from there.</summary>
+        public double PositionNow
+        {
+            get
+            {
+                double position = _position;
+                if (IsPlaying) position += Math.Max(0, (DateTime.UtcNow - _positionAt).TotalSeconds);
+                return Math.Max(0, Math.Min(Duration, position));
+            }
         }
 
         public bool HasVolume { get { return Volume >= 0f; } }
@@ -61,6 +83,8 @@ namespace PoncePuck.Keybinds
         private static readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private static NowPlaying _current = NowPlaying.None;
         private static float _pendingVolume = -1f;   // a SetVolume not applied yet, or -1
+        private static double _pendingSeek = -1;     // a Seek not sent yet, or -1
+        private static bool? _pendingShuffle;        // a SetShuffle not sent yet
         private static Thread _thread;
         private static volatile bool _running;
         private static volatile bool _unavailable;
@@ -102,6 +126,20 @@ namespace PoncePuck.Keybinds
             _wake.Set();
         }
 
+        /// <summary>Move the playing app's song to this many seconds in.</summary>
+        public static void Seek(double seconds)
+        {
+            lock (_lock) _pendingSeek = Math.Max(0, seconds);
+            _wake.Set();
+        }
+
+        /// <summary>Turn the playing app's shuffle on or off.</summary>
+        public static void SetShuffle(bool on)
+        {
+            lock (_lock) _pendingShuffle = on;
+            _wake.Set();
+        }
+
         // ------------------------------------------------------------------ worker
 
         private static string _coverKey;      // the track the cover belongs to
@@ -118,7 +156,12 @@ namespace PoncePuck.Keybinds
             {
                 initialized = RoInitialize(1) >= 0; // multithreaded apartment
                 manager = RequestManager();
-                if (manager == IntPtr.Zero) { _unavailable = true; return; }
+                if (manager == IntPtr.Zero)
+                {
+                    // Stopped while still asking for it: that says nothing about the API.
+                    if (_running) _unavailable = true;
+                    return;
+                }
                 while (_running)
                 {
                     try { Poll(manager); }
@@ -144,12 +187,14 @@ namespace PoncePuck.Keybinds
             IntPtr session;
             if (Call(manager, 6, out session) < 0 || session == IntPtr.Zero) // GetCurrentSession
             {
-                lock (_lock) { _current = NowPlaying.None; _commands.Clear(); _pendingVolume = -1f; }
+                lock (_lock) { _current = NowPlaying.None; _commands.Clear(); _pendingVolume = -1f; _pendingSeek = -1; _pendingShuffle = null; }
                 return;
             }
             try
             {
                 RunCommands(session);
+                RunSeek(session);
+                RunShuffle(session);
 
                 string app = ReadString(session, 6); // get_SourceAppUserModelId
                 float setVolume;
@@ -158,13 +203,20 @@ namespace PoncePuck.Keybinds
                 try { volume = AppVolume(app, setVolume); }
                 catch (Exception e) { Log("volume failed: " + e.Message); }
                 var status = MediaStatus.Closed;
+                bool canShuffle = false, shuffled = false;
                 IntPtr info;
                 if (Call(session, 9, out info) >= 0 && info != IntPtr.Zero) // GetPlaybackInfo
                 {
                     int value;
                     if (CallInt(info, 7, out value) >= 0) status = (MediaStatus)value; // get_PlaybackStatus
+                    canShuffle = ReadBool(info, 6, 17);  // get_Controls, its get_IsShuffleEnabled
+                    shuffled = ReadBool(info, 11, 6);    // get_IsShuffleActive, a boxed bool's get_Value
                     Release(info);
                 }
+                double position, duration;
+                DateTime positionAt;
+                bool canSeek;
+                ReadTimeline(session, out position, out duration, out positionAt, out canSeek);
 
                 string title = null, artist = null;
                 IntPtr props = IntPtr.Zero;
@@ -186,14 +238,79 @@ namespace PoncePuck.Keybinds
                 }
                 finally { Release(props); }
 
+                // Browsers don't offer shuffle; YouTube Music's own page may be open in one.
+                bool onPage = !canShuffle && app != null && app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) < 0
+                              && YouTubeShuffle.FindWindow() != IntPtr.Zero;
+
                 lock (_lock)
                 {
                     // A volume set while this poll ran wins over the level read before it.
                     if (_pendingVolume >= 0f && volume >= 0f) volume = _pendingVolume;
-                    _current = new NowPlaying(app, title, artist, status, _cover, _coverVersion, volume);
+                    _current = new NowPlaying(app, title, artist, status, _cover, _coverVersion, volume,
+                                              position, duration, positionAt, canSeek, canShuffle, shuffled, onPage);
                 }
             }
             finally { Release(session); }
+        }
+
+        private static void RunSeek(IntPtr session)
+        {
+            double seconds;
+            lock (_lock) { seconds = _pendingSeek; _pendingSeek = -1; }
+            if (seconds < 0) return;
+            IntPtr timeline, op;
+            long start = 0;
+            if (Call(session, 8, out timeline) >= 0 && timeline != IntPtr.Zero)
+            {
+                CallLong(timeline, 6, out start);
+                Release(timeline);
+            }
+            // TryChangePlaybackPositionAsync, in 100 ns ticks
+            if (Fn<InLongOutPtrFn>(session, 24)(session, start + (long)(seconds * 1e7), out op) < 0 || op == IntPtr.Zero) return;
+            WaitDone(op, 1500);
+            Release(op);
+        }
+
+        private static void RunShuffle(IntPtr session)
+        {
+            bool? on;
+            lock (_lock) { on = _pendingShuffle; _pendingShuffle = null; }
+            IntPtr op;
+            if (on == null || Fn<InByteOutPtrFn>(session, 23)(session, on.Value ? (byte)1 : (byte)0, out op) < 0 || op == IntPtr.Zero) return; // TryChangeShuffleActiveAsync
+            WaitDone(op, 1500);
+            Release(op);
+        }
+
+        // A bool one object further on: the slot that gives the object, then the bool's slot in it.
+        private static bool ReadBool(IntPtr obj, int objectSlot, int slot)
+        {
+            IntPtr inner;
+            if (Call(obj, objectSlot, out inner) < 0 || inner == IntPtr.Zero) return false;
+            byte value;
+            bool on = Fn<OutByteFn>(inner, slot)(inner, out value) >= 0 && value != 0;
+            Release(inner);
+            return on;
+        }
+
+        // IGlobalSystemMediaTransportControlsSessionTimelineProperties; times are in 100 ns ticks.
+        private static void ReadTimeline(IntPtr session, out double position, out double duration, out DateTime at, out bool canSeek)
+        {
+            position = duration = 0; at = DateTime.UtcNow; canSeek = false;
+            IntPtr timeline;
+            if (Call(session, 8, out timeline) < 0 || timeline == IntPtr.Zero) return; // GetTimelineProperties
+            try
+            {
+                long start, end, min, max, now, updated;
+                if (CallLong(timeline, 6, out start) < 0 || CallLong(timeline, 7, out end) < 0      // StartTime, EndTime
+                    || CallLong(timeline, 8, out min) < 0 || CallLong(timeline, 9, out max) < 0     // MinSeekTime, MaxSeekTime
+                    || CallLong(timeline, 10, out now) < 0 || CallLong(timeline, 11, out updated) < 0) return; // Position, LastUpdatedTime
+                if (end <= start) return;
+                duration = (end - start) / 1e7;
+                position = (now - start) / 1e7;
+                canSeek = max > min;
+                if (updated > 0) at = DateTime.FromFileTimeUtc(updated);
+            }
+            finally { Release(timeline); }
         }
 
         private static void RunCommands(IntPtr session)
@@ -237,7 +354,12 @@ namespace PoncePuck.Keybinds
             if (_coverTries >= 6 || props == IntPtr.Zero) return;
             _coverTries++;
             byte[] bytes = ReadThumbnail(props);
-            if (bytes == null) return;
+            if (bytes == null)
+            {
+                // Still none at the last look: this track has no artwork, so the last one's goes.
+                if (_coverTries >= 6 && _cover != null) { _cover = null; _coverVersion++; }
+                return;
+            }
             if (_previousTrackCover != null && SameBytes(bytes, _previousTrackCover)) return;
             if (_cover != null && SameBytes(bytes, _cover)) { _coverTries = 6; return; }
             _cover = bytes;
@@ -386,23 +508,14 @@ namespace PoncePuck.Keybinds
             return true;
         }
 
-        /// <summary>A process's file name without ".exe", or empty when it can't be read.</summary>
+        /// <summary>A process's name without ".exe", or empty when it can't be read.</summary>
         private static string ProcessName(int pid)
         {
-            IntPtr handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
-            if (handle == IntPtr.Zero) return string.Empty;
-            try
-            {
-                var path = new StringBuilder(1024);
-                int size = path.Capacity;
-                if (!QueryFullProcessImageName(handle, 0, path, ref size)) return string.Empty;
-                string name = path.ToString(0, size);
-                int slash = name.LastIndexOf('\\');
-                if (slash >= 0) name = name.Substring(slash + 1);
-                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
-                return name;
-            }
-            finally { CloseHandle(handle); }
+            // System.Diagnostics, not QueryFullProcessImageName: Mono marshals a StringBuilder
+            // parameter differently than .NET does, and a failed read here made every app's audio
+            // sessions look like they belonged to no known process.
+            try { using (var process = System.Diagnostics.Process.GetProcessById(pid)) return process.ProcessName; }
+            catch { return string.Empty; }
         }
 
         /// <summary>Every audio session on every active output device, with its process id and
@@ -534,6 +647,11 @@ namespace PoncePuck.Keybinds
             return Fn<OutIntFn>(obj, slot)(obj, out result);
         }
 
+        private static int CallLong(IntPtr obj, int slot, out long result)
+        {
+            return Fn<OutLongFn>(obj, slot)(obj, out result);
+        }
+
         private static void Release(IntPtr obj)
         {
             if (obj != IntPtr.Zero) Fn<ReleaseFn>(obj, 2)(obj);
@@ -574,6 +692,10 @@ namespace PoncePuck.Keybinds
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate uint ReleaseFn(IntPtr self);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int OutPtrFn(IntPtr self, out IntPtr result);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int OutIntFn(IntPtr self, out int result);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int OutByteFn(IntPtr self, out byte result);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int InByteOutPtrFn(IntPtr self, byte value, out IntPtr result);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int OutLongFn(IntPtr self, out long result);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int InLongOutPtrFn(IntPtr self, long value, out IntPtr result);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int NoArgFn(IntPtr self);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int ReadFn(IntPtr self, IntPtr buffer, uint count, out uint read);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int EnumEndpointsFn(IntPtr self, int dataFlow, int stateMask, out IntPtr devices);
@@ -583,9 +705,6 @@ namespace PoncePuck.Keybinds
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int OutFloatFn(IntPtr self, out float result);
 
         [DllImport("ole32.dll")] private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, int clsContext, ref Guid iid, out IntPtr result);
-        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(int access, bool inheritHandle, int processId);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")] private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
-        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 
         [DllImport("combase.dll")] private static extern int RoInitialize(int initType);
         [DllImport("combase.dll")] private static extern void RoUninitialize();

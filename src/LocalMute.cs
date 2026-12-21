@@ -159,7 +159,14 @@ namespace PoncePuck.LocalMute
             catch (Exception e)
             {
                 Debug.LogError("[LocalMute] Load failed: " + e);
-                Config = new LocalMuteConfig();
+                // Go on with the lists already in memory, and keep a copy of the file: the next save
+                // writes over it.
+                try
+                {
+                    File.Copy(ConfigPath, ConfigPath + ".bad", true);
+                    _lastWrite = File.GetLastWriteTimeUtc(ConfigPath);
+                }
+                catch { }
             }
         }
 
@@ -940,7 +947,7 @@ namespace PoncePuck.LocalMute
                 int actualLength = CountVisibleCharacters(message);
                 if (actualLength > 128)
                 {
-                    AddLocalChatMessage(__instance, $"<b><color=#FF0000>[Error]</color></b> Message too long ({actualLength}/128 characters). Anti-cheat will ban you if sent!");
+                    AddLocalChatMessage(__instance, $"<b><color=#FF0000>[Error]</color></b> Not sent: {actualLength} characters, and the limit is 128. The anti-cheat bans you for longer messages.");
                     return false; // Block the message
                 }
 
@@ -986,12 +993,12 @@ namespace PoncePuck.LocalMute
                 if (cmd == "/lm" || cmd == "/lmute")
                 {
                     LocalMuteStore.ToggleFullMute(pinfo.SteamId, true);
-                    AddLocalChatMessage(__instance, $"<b><color=#FF9500>[LocalMute]</color></b> Muted <b>{pinfo.DisplayHeader}</b> locally (text+voice).");
+                    AddLocalChatMessage(__instance, $"<b><color=#FF9500>[LocalMute]</color></b> Muted <b>{pinfo.DisplayHeader}</b> for you only (chat and voice).");
                 }
                 else
                 {
                     LocalMuteStore.ToggleFullMute(pinfo.SteamId, false);
-                    AddLocalChatMessage(__instance, $"<b><color=#FF9500>[LocalMute]</color></b> Unmuted <b>{pinfo.DisplayHeader}</b> locally.");
+                    AddLocalChatMessage(__instance, $"<b><color=#FF9500>[LocalMute]</color></b> Unmuted <b>{pinfo.DisplayHeader}</b>.");
                 }
 
                 ScoreboardUtil.RefreshRowForSteamId(pinfo.SteamId);
@@ -1293,12 +1300,22 @@ namespace PoncePuck.LocalMute
             if (g <= 1f || data == null) return; // <=100% uses normal volume path
             for (int i = 0; i < data.Length; i++)
             {
-                float s = data[i] * g;
-                // Soft limiting using tanh curve - allows amplification while preventing harsh clipping
-                if (s > 1f) s = (float)System.Math.Tanh(s);
-                else if (s < -1f) s = -(float)System.Math.Tanh(-s);
-                data[i] = s;
+                // Allows amplification while preventing harsh clipping
+                data[i] = SoftLimit.Apply(data[i] * g, 1f);
             }
+        }
+    }
+
+    internal static class SoftLimit
+    {
+        /// <summary>The sample as it is up to 80% of the ceiling, then bent so that it never goes over it.</summary>
+        public static float Apply(float sample, float ceiling)
+        {
+            float knee = 0.8f * ceiling, size = System.Math.Abs(sample);
+            if (size <= knee) return sample;
+            float room = ceiling - knee;
+            float limited = knee + room * (float)System.Math.Tanh((size - knee) / room);
+            return sample < 0f ? -limited : limited;
         }
     }
 
@@ -1411,22 +1428,8 @@ namespace PoncePuck.LocalMute
         private static UnityEngine.Component FindAudioSourceFromRecorder(PlayerVoiceRecorder rec)
         {
             if (!rec) return null;
-            var audioType = typeof(UnityEngine.Component).Assembly.GetType("UnityEngine.AudioSource");
-            if (audioType == null) return null;
-
-            // Prefer AudioSource on the recorder GameObject
-            UnityEngine.Component src =
-                  rec.GetComponent(audioType)
-               ?? rec.GetComponentInChildren(audioType, true);
-
-            // Fallback to player's body if needed
-            if (src == null)
-            {
-                var p = rec.GetComponent<Player>();
-                var body = p ? p.PlayerBody : null;
-                if (body)
-                    src = body.GetComponent(audioType) ?? body.GetComponentInChildren(audioType, true);
-            }
+            // The body's voice source, not just any AudioSource on it: wind, ice and grunts have theirs.
+            var src = GetVoiceAudioSourceForPlayer(rec.GetComponent<Player>());
 
             // Make sure effects aren’t bypassed (so our filter runs)
             TryDisableBypassEffects(src);
@@ -1702,7 +1705,7 @@ internal static class ScoreboardUtil
     // (Reference: same approach as your Keybinds panel to normalize text & foreground UI.)  // :contentReference[oaicite:2]{index=2}
 
     // ===== Strip [D] and [A] tags from player names for admin commands =====
-    private static string StripAdminTags(string playerName)
+    internal static string StripAdminTags(string playerName)
     {
         if (string.IsNullOrEmpty(playerName)) return playerName;
         
@@ -1823,6 +1826,11 @@ internal static class ScoreboardUtil
                 }));
             int jersey = -1;
             try { jersey = player.Number; } catch { }
+            if (PoncePuck.Keybinds.Mentions.Enabled && !blocked)
+                items.Add(new ContextMenuItem("MENTION", () =>
+                {
+                    if (player) LocalMuteRunner.Run(ChatPrefillUtil.DelayedPrefill("@" + PoncePuck.Keybinds.Mentions.NameFor(player) + " "));
+                }));
             items.Add(new ContextMenuItem("NOTES & VOLUME", () =>
                 PoncePuck.Keybinds.KeybindRunner.Instance?.OpenPlayerDetails(steamId, name, jersey)));
         }

@@ -6,7 +6,7 @@ namespace PoncePuck.Keybinds
 {
     public partial class KeybindRunner
     {
-        private void SafeEcho(string t)
+        internal void SafeEcho(string t)
         {
             Debug.Log("[PPKB] " + t);
             try

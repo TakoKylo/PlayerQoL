@@ -15,15 +15,26 @@ namespace PoncePuck.Keybinds
         // Only keep command and prefill input handling
         private readonly Dictionary<KeyChord, string> _chordToCommand = new Dictionary<KeyChord, string>();
         private readonly Dictionary<KeyChord, string> _chordToPrefill = new Dictionary<KeyChord, string>();
+        private readonly Dictionary<KeyChord, MusicToast.MusicKey> _chordToMusic = new Dictionary<KeyChord, MusicToast.MusicKey>();
+        private readonly HashSet<KeyChord> _puckCamChords = new HashSet<KeyChord>();
+        private readonly HashSet<KeyChord> _quickChatChords = new HashSet<KeyChord>();
         
         // InputAction management
         private readonly List<InputAction> _allIA = new List<InputAction>();
+        private readonly HashSet<KeyChord> _boundChords = new HashSet<KeyChord>();
 
         // Only rebuild lookups for commands and prefills
         private void RebuildLookups()
         {
             _chordToCommand.Clear();
             _chordToPrefill.Clear();
+            _chordToMusic.Clear();
+            AddMusicChords(_cmd.musicPlayPauseKeys, MusicToast.MusicKey.PlayPause);
+            AddMusicChords(_cmd.musicNextKeys, MusicToast.MusicKey.Next);
+            AddMusicChords(_cmd.musicBackKeys, MusicToast.MusicKey.Back);
+            AddChords(_cmd.puckCamKeys, _puckCamChords);
+            AddChords(_cmd.quickChatKeys, _quickChatChords);
+            QuickChats.Set(_cmd.quickChats);
 
             // commands/prefills (non-role)
             for (int i = 0; i < _cmd.extraCommands.Count; i++)
@@ -41,6 +52,20 @@ namespace PoncePuck.Keybinds
                     if (TryParseChord(specs[j], out var kc2))
                         _chordToPrefill[kc2] = text;
             }
+        }
+
+        private static void AddChords(List<string> specs, HashSet<KeyChord> to)
+        {
+            to.Clear();
+            foreach (string spec in specs)
+                if (TryParseChord(spec, out var kc)) to.Add(kc);
+        }
+
+        private void AddMusicChords(List<string> specs, MusicToast.MusicKey key)
+        {
+            if (specs == null) return;
+            foreach (string spec in specs)
+                if (TryParseChord(spec, out var kc)) _chordToMusic[kc] = key;
         }
 
         // ---- focus/pausing ----
@@ -191,13 +216,44 @@ namespace PoncePuck.Keybinds
             return true;
         }
 
+        // Ctrl+J is only Ctrl+J, not the J bind as well.
+        private bool IsPartOfHeldChord(KeyChord kc)
+        {
+            foreach (var other in _boundChords)
+                if (!other.Equals(kc) && Contains(other, kc) && ChordStillHeld(other)) return true;
+            return false;
+        }
+
+        private static bool Contains(KeyChord whole, KeyChord part)
+        {
+            if ((part.Ctrl && !whole.Ctrl) || (part.Shift && !whole.Shift) || (part.Alt && !whole.Alt)) return false;
+            return part.Keys.All(k => whole.Keys.Contains(k));
+        }
+
+        private void OnChordPressed(KeyChord kc)
+        {
+            if (ShouldBlockBinds()) return;
+            if (!ChordStillHeld(kc) || IsPartOfHeldChord(kc)) return;
+
+            if (_chordToMusic.TryGetValue(kc, out var music)) MusicToast.Press(music);
+            if (_puckCamChords.Contains(kc)) PuckCam.Toggle();
+            if (_quickChatChords.Contains(kc)) QuickChats.Press();
+            if (_chordToCommand.TryGetValue(kc, out var cmd) && IsChatReady()) TrySendChat(cmd);
+            if (_chordToPrefill.TryGetValue(kc, out var pre) && !AnyTextInputFocused() && !IsLikelyPaused() && IsChatReady())
+                StartCoroutine(PrefillRoutine(pre, true, GuessTrailingKeyChar(kc)));
+        }
+
         private void ResetInputActions()
         {
             ClearInputActions();
 
-            var all = new HashSet<KeyChord>();
+            var all = _boundChords;
+            all.Clear();
             foreach (var k in _chordToCommand.Keys) all.Add(k);
             foreach (var k in _chordToPrefill.Keys) all.Add(k);
+            foreach (var k in _chordToMusic.Keys) all.Add(k);
+            all.UnionWith(_puckCamChords);
+            all.UnionWith(_quickChatChords);
 
             foreach (var kc in all)
             {
@@ -213,16 +269,7 @@ namespace PoncePuck.Keybinds
                     {
                         var ia = new InputAction(type: InputActionType.Button, binding: path);
 
-                        ia.performed += _ =>
-                        {
-                            if (ShouldBlockBinds()) return;
-                            if (!ChordStillHeld(kc)) return;
-
-                            // Commands/prefills only
-                            if (_chordToCommand.TryGetValue(kc, out var cmd) && IsChatReady()) TrySendChat(cmd);
-                            if (_chordToPrefill.TryGetValue(kc, out var pre) && !AnyTextInputFocused() && !IsLikelyPaused() && IsChatReady())
-                                StartCoroutine(PrefillRoutine(pre, true, GuessTrailingKeyChar(kc)));
-                        };
+                        ia.performed += _ => OnChordPressed(kc);
 
                         ia.Enable();
                         _allIA.Add(ia);
@@ -237,15 +284,7 @@ namespace PoncePuck.Keybinds
 
                     var ia = new InputAction(type: InputActionType.Button, binding: path);
 
-                    ia.performed += _ =>
-                    {
-                        if (ShouldBlockBinds()) return;
-                        if (!ChordStillHeld(kc)) return;
-
-                        if (_chordToCommand.TryGetValue(kc, out var cmd) && IsChatReady()) TrySendChat(cmd);
-                        if (_chordToPrefill.TryGetValue(kc, out var pre) && !AnyTextInputFocused() && !IsLikelyPaused() && IsChatReady())
-                            StartCoroutine(PrefillRoutine(pre, true, GuessTrailingKeyChar(kc)));
-                    };
+                    ia.performed += _ => OnChordPressed(kc);
 
                     ia.Enable();
                     _allIA.Add(ia);

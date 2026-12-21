@@ -55,7 +55,6 @@ namespace PoncePuck.Keybinds
         private PlayerFilter _playerFilter = PlayerFilter.All;
         private string _playerSearch = "";
         private string _selectedPlayerId;
-        private string _paintedPlayerId;
         private PlayerEntry _pinnedEntry;       // opened from the scoreboard but not in any list yet
 
         // player list UI
@@ -67,11 +66,8 @@ namespace PoncePuck.Keybinds
         private UITK.Label _playersStatusLabel;
         private UITK.TextField _playerSearchField;
         private readonly Dictionary<PlayerFilter, UITK.Button> _playerFilterButtons = new Dictionary<PlayerFilter, UITK.Button>();
-        private UITK.VisualElement _playerDetailsSlot;
-        private PUI.Window _playerDetailsWindow;
+        private SlideOutWindow _playerPane;
         private UITK.VisualElement _playerDetails;
-        private UITransitionPlayer _playerDetailsFx;
-        private SlideFadeTransition _playerDetailsTransition;
 
         // notes being edited in the details pane (saved when focus leaves the field)
         private UITK.TextField _notesField;
@@ -162,58 +158,12 @@ namespace PoncePuck.Keybinds
             return view;
         }
 
-        /// <summary>
-        /// The details window, placed like the game's MATCH DETAILS: the theme gives
-        /// "#MatchHistoryView #MatchDetailsSlot" position absolute, left 664px, top 50%,
-        /// translate 0 -50%, width 768px, height 896px, and the window fills the slot. The slot
-        /// keeps the centring translate; the window gets the slide, like the game's.
-        /// </summary>
         private UITK.VisualElement MakePlayerDetailsSlot()
         {
-            _playerDetailsSlot = new UITK.VisualElement { name = "PlayerDetailsSlot", pickingMode = PickingMode.Ignore };
-            _playerDetailsSlot.style.position = Position.Absolute;
-            _playerDetailsSlot.style.left = 664;
-            _playerDetailsSlot.style.top = new Length(50, LengthUnit.Percent);
-            _playerDetailsSlot.style.translate = new Translate(new Length(0), new Length(-50, LengthUnit.Percent), 0f);
-            _playerDetailsSlot.style.width = 768;
-            _playerDetailsSlot.style.height = 896;
-
-            _playerDetailsWindow = new PUI.Window { name = "PlayerDetails" };
-            _playerDetailsWindow.Closable = true;
-            _playerDetailsWindow.CloseClicked += () => OnPlayerRowClicked(_selectedPlayerId);  // same as clicking the open row
-            _playerDetailsWindow.style.width = new Length(100, LengthUnit.Percent);
-            _playerDetailsWindow.style.height = new Length(100, LengthUnit.Percent);
-            _playerDetailsSlot.Add(_playerDetailsWindow);
-
-            var content = new UITK.VisualElement { name = "Content" };
-            content.style.minHeight = 0;
-            _playerDetailsWindow.Add(content);
-
-            var detailsScroll = new UITK.ScrollView(ScrollViewMode.Vertical)
-            {
-                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
-                verticalScrollerVisibility = ScrollerVisibility.Auto
-            };
-            detailsScroll.style.flexGrow = 1;
-            content.Add(detailsScroll);
-
-            _playerDetails = new UITK.VisualElement { name = "PlayerDetailsList" };
-            _playerDetails.style.flexDirection = FlexDirection.Column;
-            detailsScroll.Add(_playerDetails);
-
-            _playerDetailsFx = new UITransitionPlayer(_playerDetailsWindow);
-            _playerDetailsTransition = new SlideFadeTransition(GetPlayerDetailsHiddenOffset);
-            _playerDetailsFx.HideAtOnce();
-            _paintedPlayerId = null;
-            return _playerDetailsSlot;
-        }
-
-        // Same as the game: hidden, the details window sits right-aligned under the list window.
-        private Vector2 GetPlayerDetailsHiddenOffset()
-        {
-            if (_ppkbWindow == null || _playerDetailsSlot == null) return new Vector2(-48f, 0f);
-            float dx = _ppkbWindow.worldBound.xMax - _playerDetailsSlot.worldBound.xMax;
-            return float.IsNaN(dx) ? new Vector2(-48f, 0f) : new Vector2(dx, 0f);
+            _playerPane = new SlideOutWindow("PlayerDetails", () => _ppkbWindow,
+                                             () => OnPlayerRowClicked(_selectedPlayerId));   // same as clicking the open row
+            _playerDetails = _playerPane.Content;
+            return _playerPane.Slot;
         }
 
         /// <summary>Close the details window without animating (tab change, panel closed).</summary>
@@ -225,8 +175,7 @@ namespace PoncePuck.Keybinds
                 _selectedPlayerId = null;
                 if (_playerRows != null) _playerRows.UpdateAll();
             }
-            _playerDetailsFx?.HideAtOnce();
-            _paintedPlayerId = null;
+            _playerPane?.HideAtOnce();
         }
 
         private void AddFilterButton(UITK.VisualElement toolbar, PlayerFilter filter, string text)
@@ -395,6 +344,7 @@ namespace PoncePuck.Keybinds
         private void MergeLocal(PlayerInfo p, bool saved, bool blocked, bool recent)
         {
             if (p == null || string.IsNullOrEmpty(p.steamId)) return;
+            if (IsLocalSteamId(p.steamId)) return;   // everyone on a server is recorded, you too
             PlayerEntry e;
             if (!_playerEntries.TryGetValue(p.steamId, out e))
             {
@@ -529,12 +479,14 @@ namespace PoncePuck.Keybinds
             if (_playersStatusLabel != null)
             {
                 string status;
-                if (_matchHistoryPhase == PUI.LoadPhase.Failed)
-                    status = "COULD NOT LOAD MATCH HISTORY - SHOWING SAVED, BLOCKED AND LOCALLY SEEN PLAYERS";
+                if (_cmd != null && !_cmd.enableRecentPlayers)
+                    status = "SAVED AND BLOCKED PLAYERS ONLY. SHOW RECENT PLAYERS IS OFF IN SETTINGS.";
+                else if (_matchHistoryPhase == PUI.LoadPhase.Failed)
+                    status = "COULDN'T LOAD MATCH HISTORY. SHOWING SAVED, BLOCKED AND RECENTLY SEEN PLAYERS.";
                 else if (_matchHistory == null)
                     status = "LOADING MATCH HISTORY...";
                 else
-                    status = "FROM YOUR LAST " + _matchHistory.Length + " MATCHES, PLUS SAVED, BLOCKED AND LOCALLY SEEN PLAYERS";
+                    status = "FROM YOUR LAST " + _matchHistory.Length + " MATCHES, PLUS SAVED, BLOCKED AND RECENTLY SEEN PLAYERS.";
                 _playersStatusLabel.text = status;
             }
             PaintPlayersEmptyState();
@@ -557,19 +509,16 @@ namespace PoncePuck.Keybinds
             if (e == null)
             {
                 SavePendingNotes();
-                if (_paintedPlayerId != null) _playerDetailsFx.Hide(_playerDetailsTransition);
-                _paintedPlayerId = null;
+                _playerPane.Hide();
                 return;
             }
 
             // Keep notes the user is typing if the same player is re-rendered.
             string typedNotes = (_notesField != null && _notesFieldSteamId == e.SteamId) ? _notesField.value : null;
-            if (_playerDetailsWindow != null) _playerDetailsWindow.Title = DisplayName(e);
+            _playerPane.Window.Title = DisplayName(e);
             BuildPlayerDetails(e, typedNotes);
 
-            if (_paintedPlayerId == null) _playerDetailsFx.Show(_playerDetailsTransition);
-            else if (_paintedPlayerId != e.SteamId) _playerDetailsFx.Replay(_playerDetailsTransition);
-            _paintedPlayerId = e.SteamId;
+            _playerPane.Show(e.SteamId);
         }
 
         private void BuildPlayerDetails(PlayerEntry e, string typedNotes)

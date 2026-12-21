@@ -45,72 +45,92 @@ namespace PoncePuck.Keybinds
         {
             if (_settingsSectionVE == null) _settingsSectionVE = new UITK.VisualElement();
             _settingsSectionVE.Clear();
-                            _settingsSectionVE.Add(GameUI.Section("GENERAL",
+            _settingsSectionVE.Add(GameUI.Section("GENERAL",
                 GameUI.ToggleInput("LIVE LOGGING", _cmd.enableLiveLogging, on =>
                 {
                     _cmd.enableLiveLogging = on;
                     Debug.Log($"[Settings] Live logging {(on ? "enabled" : "disabled")}");
+                    SaveConfigsAndRefresh();
                 })));
-            // The options below MUSIC CONTROLS only do something while it is on.
-            var musicOptions = new[]
-            {
-                GameUI.ToggleInput("SWITCH TO MY MUSIC WHEN IT PLAYS", _cmd.switchToMyMusic, on =>
+            _settingsSectionVE.Add(GameUI.Note("LIVE LOGGING writes the players you meet and your mute list to the game's log file, Player.log."));
+            // Options without a place in their own tab go here: PLAYERS is all list.
+            _settingsSectionVE.Add(GameUI.Section("PLAYERS",
+                GameUI.ToggleInput("SHOW RECENT PLAYERS", _cmd.enableRecentPlayers, on =>
                 {
-                    _cmd.switchToMyMusic = on;
-                    MusicToast.SwitchToMyMusic = on;
+                    _cmd.enableRecentPlayers = on;
                     SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("PAUSE GAME MUSIC DURING PLAY", _cmd.pauseGameMusicDuringPlay, on =>
+                    RefreshUI();
+                })));
+            _settingsSectionVE.Add(GameUI.Note("When this is off, the PLAYERS tab lists only the players you saved or blocked."));
+            _settingsSectionVE.Add(GameUI.Section("TYPING IN CHAT",
+                GameUI.ToggleInput("SUGGEST COMMANDS AND PLAYERS", _cmd.suggestCommands, on =>
                 {
-                    _cmd.pauseGameMusicDuringPlay = on;
-                    MusicToast.SetPauseGameMusicDuringPlay(on);
+                    ChatPicker.SuggestCommands = _cmd.suggestCommands = on;
                     SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("PAUSE MY MUSIC DURING PLAY", _cmd.pauseMyMusicDuringPlay, on =>
-                {
-                    _cmd.pauseMyMusicDuringPlay = on;
-                    MusicToast.SetPauseMyMusicDuringPlay(on);
-                    SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("GAME MUSIC WHILE MY MUSIC IS PAUSED", _cmd.gameMusicWhenMinePaused, on =>
-                {
-                    _cmd.gameMusicWhenMinePaused = on;
-                    MusicToast.GameMusicWhenMinePaused = on;
-                    SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("SONG POPUPS IN MATCHES", _cmd.songPopupsInMatches, on =>
-                {
-                    _cmd.songPopupsInMatches = on;
-                    MusicToast.SongPopupsInMatches = on;
-                    SaveConfigsAndRefresh();
-                }),
-            };
-            foreach (var option in musicOptions) option.SetEnabled(_cmd.enableMusicControls);
-            var musicControls = GameUI.ToggleInput("MUSIC CONTROLS", _cmd.enableMusicControls, on =>
-            {
-                _cmd.enableMusicControls = on;
-                MusicToast.SetEnabled(on);
-                foreach (var option in musicOptions) option.SetEnabled(on);
-                SaveConfigsAndRefresh();
-            });
-            var musicRows = new UITK.VisualElement[musicOptions.Length + 1];
-            musicRows[0] = musicControls;
-            musicOptions.CopyTo(musicRows, 1);
-            _settingsSectionVE.Add(GameUI.Section("MUSIC", musicRows));
-            _settingsSectionVE.Add(GameUI.Note("Back, play / pause, next and settings on the game's music player, which also shows your own music from Spotify or YouTube Music. Pick the music in the pause menu. SWITCH TO MY MUSIC: the player follows your music as soon as it plays; off, only once you pick it. PAUSE GAME MUSIC / PAUSE MY MUSIC DURING PLAY: that music stops when play starts and comes back for the break, as the game does with its own; off, it keeps playing for you only. SONG POPUPS IN MATCHES off: in a match the player only shows in the pause menu."));
+                })));
+            _settingsSectionVE.Add(GameUI.Note("Type / in chat to see the commands. After a command that needs a player, like /vk, the list shows the players. Picking one fills in their Steam ID, which works even for names with spaces."));
+            _settingsSectionVE.Add(MakeMentionsSection());
+            _settingsSectionVE.Add(GameUI.Note("Type @ in chat to pick a player or a team, or click a player on the scoreboard and choose MENTION."));
+            var keys = GameUI.Table(false,
+                GameUI.Column("Action", "PUCK CAM", grow: 1f), GameUI.Column("Keys", "", grow: 1f), GameUI.Column("Actions", "", fit: true));
+            AddKeyRow(keys, "FOLLOW THE PUCK", _cmd.puckCamKeys);
+            _settingsSectionVE.Add(keys);
+            _settingsSectionVE.Add(GameUI.Note("Spectators and goalies can switch to a camera that follows the puck, like the jumbotron. Press the key again to switch back. As a goalie you only get it while the puck is in the other team's half, and you keep control of your player. Click a key to remove it."));
+            // Music has its own options window in the MUSIC tab; this only leads there.
+            var musicOptions = GameUI.Button("MUSIC OPTIONS", GoToMusicOptions);
+            musicOptions.style.alignSelf = UITK.Align.FlexStart;
+            _settingsSectionVE.Add(GameUI.Section("MUSIC", musicOptions));
+            _settingsSectionVE.Add(GameUI.Note("The music settings live in the MUSIC tab, under OPTIONS."));
             _settingsSectionVE.Add(GameUI.Section("ADMIN",
                 GameUI.ToggleInput("ENABLE MUTEMOD COMMANDS", _cmd.enableAdminSettings, enabled =>
                 {
                     _cmd.enableAdminSettings = enabled;
                     SetAdminEnabled(enabled);
+                    SaveConfigsAndRefresh();
                 })));
-            _settingsSectionVE.Add(GameUI.Note("Mutemod commands only work if the mutemod is on the server. Admin commands are available in the scoreboard player right-click menu."));
+            _settingsSectionVE.Add(GameUI.Note("MuteMod commands only work on servers that run MuteMod. For admin commands, right-click a player on the scoreboard."));
             _settingsSectionVE.Add(GameUI.Section("DEBUG",
                 GameUI.ToggleInput("DEBUG LOGGING", _cmd.enableDebugLogging, on =>
                 {
                     _cmd.enableDebugLogging = on;
                     SaveConfigsAndRefresh();
                 })));
+            _settingsSectionVE.Add(GameUI.Note("Writes more detail to Player.log, for tracking down problems."));
+        }
+
+        private UITK.VisualElement MakeMentionsSection()
+        {
+            float lastPlayed = 0f;
+            UITK.Slider slider = null;
+            UITK.IVisualElementScheduledItem save = null;
+            return GameUI.Section("MENTIONS",
+                GameUI.ToggleInput("@MENTIONS IN CHAT", _cmd.enableMentions, on =>
+                {
+                    Mentions.Enabled = _cmd.enableMentions = on;
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.ToggleInput("MENTION SOUND", _cmd.mentionSound, on =>
+                {
+                    Mentions.SoundOn = _cmd.mentionSound = on;
+                    if (on) Mentions.PlaySound();
+                    SaveConfigsAndRefresh();
+                }),
+                GameUI.SliderInput("MENTION VOLUME", 0f, 1f, _cmd.mentionVolume, 2, v =>
+                {
+                    Mentions.Volume = _cmd.mentionVolume = v;
+                    // Saved when the dragging is over.
+                    if (save == null) save = slider.schedule.Execute(SaveConfigsAndRefresh);
+                    save.ExecuteLater(500);
+                    // To hear it while dragging, not on every step.
+                    if (Time.realtimeSinceStartup - lastPlayed < 0.4f) return;
+                    lastPlayed = Time.realtimeSinceStartup;
+                    Mentions.PlaySound();
+                }, out slider),
+                GameUI.ToggleInput("INCLUDE @EVERYONE AND TEAMS", _cmd.mentionGroups, on =>
+                {
+                    Mentions.Groups = _cmd.mentionGroups = on;
+                    SaveConfigsAndRefresh();
+                }));
         }
 
         private void SetAdminEnabled(bool enabled)

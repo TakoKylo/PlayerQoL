@@ -55,6 +55,13 @@ namespace PoncePuck.Keybinds
         public List<string> extraCommands = new List<string>(); // "/vs:J"
         public List<string> prefills = new List<string>();      // "<text>|<KEY>": KEY opens chat pre-filled with <text>
 
+        // The player's own page in the game's quick chat box: "ALL|gg", "TEAM|man on"
+        public List<string> quickChats = new List<string> { "ALL|ggs", "TEAM|gpas!" };
+        // Keys that open it. 1 to 5 open the game's own pages, so 6 is the next one
+        public List<string> quickChatKeys = new List<string> { "6" };
+        // Typing / in chat lists the commands, and the players for a command that needs one (default on)
+        public bool suggestCommands = true;
+
         // Position-specific settings stored as strings: "POSITION:SETTINGTYPE:VALUE"
         // e.g., "RW:FOV:90", "G:Handedness:Left"
         public List<string> positionSettingsRaw = new List<string>();
@@ -197,12 +204,46 @@ namespace PoncePuck.Keybinds
         public bool pauseGameMusicDuringPlay = true;
         // Your own music (Spotify, YouTube Music...) pauses when play starts and comes back for the break (default off)
         public bool pauseMyMusicDuringPlay = false;
+        // Game songs in random order, as in the base game (default on); off: down the MUSIC tab's list
+        public bool shuffleSongs = true;
+        // SPOTIFY / YOUTUBE on the toast; off: no button, and the toast leaves that app alone (default on)
+        public bool showSpotify = true;
+        public bool showYouTube = true;
+        // The player's own songs play on other people's servers, for them only (default off: the server's music)
+        public bool mySongsOnServers = false;
+        // Game music and radio come from the arena's speakers in a match, as in the base game (default on)
+        public bool arenaMusicSpeakers = true;
+        // Keys for the music, like "Ctrl+N"; none by default
+        public List<string> musicPlayPauseKeys = new List<string>();
+        public List<string> musicNextKeys = new List<string>();
+        public List<string> musicBackKeys = new List<string>();
         // The toast follows your own music as soon as it starts playing; off: only when picked (default on)
         public bool switchToMyMusic = true;
         // The game's music fills in while your own music is paused (default off: paused means quiet)
         public bool gameMusicWhenMinePaused = false;
         // The toast pops up on song changes during a match, like the game's (default on)
         public bool songPopupsInMatches = true;
+        // Internet radio as another music to pick on the toast (default off)
+        public bool enableRadio = false;
+        // Internet radio stations for the toast, "Name|URL" (Icecast / Shoutcast MP3)
+        public List<string> radioStations = new List<string>
+        {
+            "Groove Salad|https://ice1.somafm.com/groovesalad-128-mp3",
+            "Drone Zone|https://ice1.somafm.com/dronezone-128-mp3",
+            "Space Station|https://ice1.somafm.com/spacestation-128-mp3",
+            "Secret Agent|https://ice1.somafm.com/secretagent-128-mp3",
+            "DEF CON Radio|https://ice1.somafm.com/defcon-128-mp3"
+        };
+
+        // @mentions in chat: the list on @, highlights and the sound (default on)
+        public bool enableMentions = true;
+        public bool mentionSound = true;
+        public float mentionVolume = 0.6f;   // about as loud as the game's chat sound; 1 is three times that
+        // @everyone, @red, @blue... count as mentioning you (default on)
+        public bool mentionGroups = true;
+
+        // Keys that switch the puck cam on and off, for spectators and goalies
+        public List<string> puckCamKeys = new List<string> { "B" };
 
         // Debug settings
         public bool enableDebugLogging = false;  // Enable debug logging (default off)

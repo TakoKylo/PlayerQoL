@@ -130,7 +130,7 @@ namespace PoncePuck.Keybinds
             ApplyGameInputRebindings();
             SendHelloRoleAware();
             RefreshSuppression();
-            EnsurePositionSelectHook();
+            HookPositionChangeEvents();
             TryHookNavMenus();
             RepairUINavigateIfBroken();
         }
@@ -147,7 +147,11 @@ namespace PoncePuck.Keybinds
                     _cmd.prefills = new List<string>();
                 }
 
+                if (_cmd.puckCamKeys == null) _cmd.puckCamKeys = new List<string>();
+                if (_cmd.quickChats == null) _cmd.quickChats = new List<string>();
+                if (_cmd.quickChatKeys == null) _cmd.quickChatKeys = new List<string>();
                 ApplyMusicSettings();
+                ApplyChatSettings();
 
                 // Parse position settings from raw strings
                 _cmd.ParsePositionSettings();
@@ -170,18 +174,42 @@ namespace PoncePuck.Keybinds
                     catch { }
                 }
             }
-            catch (Exception e) { Debug.LogException(e); }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                // Keep a copy of a file that can't be read: the next save writes over it.
+                try { File.Copy(CmdPath, CmdPath + ".bad", true); } catch { }
+            }
         }
 
-        /// <summary>Hand the SETTINGS > MUSIC options to the music toast.</summary>
+        private void ApplyChatSettings()
+        {
+            Mentions.SoundOn = _cmd.mentionSound;
+            Mentions.Volume = Mathf.Clamp01(_cmd.mentionVolume);
+            Mentions.Groups = _cmd.mentionGroups;
+            Mentions.Enabled = _cmd.enableMentions;
+            ChatPicker.SuggestCommands = _cmd.suggestCommands;
+        }
+
+        /// <summary>Hand the MUSIC > OPTIONS to the music toast.</summary>
         private void ApplyMusicSettings()
         {
+            if (_cmd.musicPlayPauseKeys == null) _cmd.musicPlayPauseKeys = new List<string>();
+            if (_cmd.musicNextKeys == null) _cmd.musicNextKeys = new List<string>();
+            if (_cmd.musicBackKeys == null) _cmd.musicBackKeys = new List<string>();
+            MusicToast.SetShuffleSongs(_cmd.shuffleSongs);
+            MusicToast.SetSpotify(_cmd.showSpotify);
+            MusicToast.SetYouTube(_cmd.showYouTube);
+            MusicToast.SetArenaSound(_cmd.arenaMusicSpeakers);
             MusicToast.SetEnabled(_cmd.enableMusicControls);
+            MusicToast.SetMySongsOnServers(_cmd.mySongsOnServers);
             MusicToast.SetPauseGameMusicDuringPlay(_cmd.pauseGameMusicDuringPlay);
             MusicToast.SetPauseMyMusicDuringPlay(_cmd.pauseMyMusicDuringPlay);
             MusicToast.SwitchToMyMusic = _cmd.switchToMyMusic;
             MusicToast.GameMusicWhenMinePaused = _cmd.gameMusicWhenMinePaused;
             MusicToast.SongPopupsInMatches = _cmd.songPopupsInMatches;
+            MusicToast.SetRadioStations(_cmd.radioStations);
+            MusicToast.SetRadioEnabled(_cmd.enableRadio);
         }
 
         public void SaveConfigsAndRefresh()
@@ -214,7 +242,7 @@ namespace PoncePuck.Keybinds
                 ApplyGameInputRebindings();
                 SendHelloRoleAware();
                 RefreshSuppression();
-                EnsurePositionSelectHook();
+                HookPositionChangeEvents();
                 
                 // Re-apply position settings if currently playing (in case settings were modified)
                 ReapplyCurrentPositionSettings();

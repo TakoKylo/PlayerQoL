@@ -43,26 +43,9 @@ namespace PoncePuck.Keybinds
 
         // ---------- keyboard hook state ----------
         private bool _suppressionHooked;
-        private bool _posSelHooked;
         private bool _eventHooked;
 
         // ---------- UI hooks for suppression refresh ----------
-        private void EnsurePositionSelectHook()
-        {
-            try
-            {
-                if (!_posSelHooked)
-                {
-                    InputManager.PositionSelectAction.performed += _ => { RefreshSuppression(); };
-                    _posSelHooked = true;
-                }
-            }
-            catch (Exception ex) { DebugLog($"[PPKB] EnsurePositionSelectHook error: {ex.Message}"); }
-            
-            // Also hook into EventManager for more reliable position change detection
-            HookPositionChangeEvents();
-        }
-        
         // B1572: typed events. PlayerGameStateChanged carries team / role / phase changes and
         // PlayerPositionChanged fires when a player claims or leaves a position (LW, C, G, ...).
         // Both fire for every player, so filter to the local one. The delegate instances are kept

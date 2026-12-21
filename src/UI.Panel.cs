@@ -31,9 +31,9 @@ namespace PoncePuck.Keybinds
         private UITK.VisualElement _ppkbBackdrop;
         private UITK.VisualElement _lastRoot;
         private UITK.TabView _tabView;
-        private UITK.Tab _tabPositions, _tabCommands, _tabPlayers, _tabSettings;
+        private UITK.Tab _tabPositions, _tabCommands, _tabPlayers, _tabMusic, _tabSettings;
         private bool _syncingTab;
-        private UITK.VisualElement _actionsSectionVE, _commandsSectionVE, _socialSectionVE, _settingsSectionVE;
+        private UITK.VisualElement _actionsSectionVE, _commandsSectionVE, _socialSectionVE, _musicSectionVE, _settingsSectionVE;
 
         // B1572: the game UI is one PanelRenderer owned by UIManager (no UIDocument any more).
         private static UITK.VisualElement DocRoot => PoncePuck.Compat.Game.Root;
@@ -44,7 +44,7 @@ namespace PoncePuck.Keybinds
         private bool _clientEventsHooked;
 
         // tabs
-        private enum PpkbTab { Positions, Commands, Social, Settings }
+        private enum PpkbTab { Positions, Commands, Social, Music, Settings }
         private PpkbTab _activeTab = PpkbTab.Positions;
 
         // Add a field to track button click
@@ -103,6 +103,8 @@ namespace PoncePuck.Keybinds
 
         private void Update()
         {
+            ChatPicker.CheckStall();
+
             // Hook events once EventManager is available
             if (!_clientEventsHooked)
             {
@@ -147,6 +149,8 @@ namespace PoncePuck.Keybinds
                 }
             }
             
+            PuckCam.Tick();
+
             // Position settings: a cheap read of the local player's position; a change is applied
             // once it has settled (see RefreshSuppression).
             RefreshSuppression();
@@ -154,6 +158,8 @@ namespace PoncePuck.Keybinds
 
         private Action<ClientConnected> _onClientConnected;
         private Action<ClientStopped> _onClientStopped;
+        private Action<ChatMessageSendRequested> _onChatSent;
+        private Action<ChatMessageAdded> _onChatReceived;
 
         private void HookClientEvents()
         {
@@ -164,6 +170,11 @@ namespace PoncePuck.Keybinds
                 if (_onClientStopped == null) _onClientStopped = OnClientDisconnected;
                 EventManager.Subscribe(_onClientConnected);
                 EventManager.Subscribe(_onClientStopped);
+                if (_onChatSent == null) _onChatSent = ServerCommands.OnSent;
+                if (_onChatReceived == null) _onChatReceived = ServerCommands.OnReceived;
+                EventManager.Subscribe(_onChatSent);
+                EventManager.Subscribe(_onChatReceived);
+                ServerCommands.Changed += OnServerCommandsChanged;
                 _clientEventsHooked = true;
             }
             catch { }
@@ -176,6 +187,9 @@ namespace PoncePuck.Keybinds
             {
                 if (_onClientConnected != null) EventManager.Unsubscribe(_onClientConnected);
                 if (_onClientStopped != null) EventManager.Unsubscribe(_onClientStopped);
+                if (_onChatSent != null) EventManager.Unsubscribe(_onChatSent);
+                if (_onChatReceived != null) EventManager.Unsubscribe(_onChatReceived);
+                ServerCommands.Changed -= OnServerCommandsChanged;
                 _clientEventsHooked = false;
             }
             catch { }
@@ -188,7 +202,7 @@ namespace PoncePuck.Keybinds
                 // Initialize on connect
                 SendHelloRoleAware();
                 RefreshSuppression();
-                EnsurePositionSelectHook();
+                HookPositionChangeEvents();
                 TryHookNavMenus();
                 ForceCleanupUI();
             }
@@ -200,6 +214,7 @@ namespace PoncePuck.Keybinds
         
         private void OnClientDisconnected(ClientStopped message)
         {
+            ServerCommands.Forget();
             try
             {
                 // Restore any overridden settings when disconnecting from server
@@ -329,21 +344,16 @@ namespace PoncePuck.Keybinds
             if (_activeTab == PpkbTab.Social) RequestMatchHistory(false);
         }
 
-        /// <summary>Open PLAYER QOL on its SETTINGS tab (the music toast's settings button).</summary>
-        public void OpenSettingsTab()
-        {
-            OpenPPKBPanel();
-            if (_ppkbPanel == null || _ppkbPanel.style.display != UITK.DisplayStyle.Flex) return;
-            ShowTab(PpkbTab.Settings);
-        }
-
         /// <summary>
         /// Close the panel and go back to the menu it was opened from (CLOSE button / click outside).
         /// </summary>
         public void ClosePPKBPanel()
         {
             if (_ppkbPanel == null) return;
+            SavePanelEdits();
             HidePlayerDetailsAtOnce();   // also saves notes being typed
+            HideMusicPaneAtOnce();
+            HideCommandListAtOnce();
 
             _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
             _ppkbPanel.style.display = UITK.DisplayStyle.None;
@@ -372,7 +382,10 @@ namespace PoncePuck.Keybinds
                 return;
             }
 
+            SavePanelEdits();
             HidePlayerDetailsAtOnce();   // also saves notes being typed
+            HideMusicPaneAtOnce();
+            HideCommandListAtOnce();
             _ppkbBackdrop.style.display = UITK.DisplayStyle.None;
             _ppkbPanel.style.display = UITK.DisplayStyle.None;
 
@@ -516,21 +529,27 @@ namespace PoncePuck.Keybinds
                 _actionsSectionVE = new UITK.VisualElement();
                 _commandsSectionVE = new UITK.VisualElement();
                 _socialSectionVE = new UITK.VisualElement();
+                _musicSectionVE = new UITK.VisualElement();
                 _settingsSectionVE = new UITK.VisualElement();
                 _tabPositions = AddPanelTab("POSITIONS", _actionsSectionVE, scroll: true);
                 _tabCommands = AddPanelTab("COMMANDS", _commandsSectionVE, scroll: true);
                 _tabPlayers = AddPanelTab("PLAYERS", _socialSectionVE, scroll: false);
+                _tabMusic = AddPanelTab("MUSIC", _musicSectionVE, scroll: false);
                 _tabSettings = AddPanelTab("SETTINGS", _settingsSectionVE, scroll: true);
                 _tabView.activeTabChanged += OnPanelTabChanged;
 
-                // Four tabs share 608px here, so give the labels a little more room than the
-                // theme's 16px side padding leaves.
-                foreach (var tab in new[] { _tabPositions, _tabCommands, _tabPlayers, _tabSettings })
+                // Five tabs share 608px here: less side padding than the theme's 16px, slightly smaller
+                // labels, and each tab as wide as its label needs (they would be equal otherwise).
+                foreach (var tab in new[] { _tabPositions, _tabCommands, _tabPlayers, _tabMusic, _tabSettings })
                 {
                     var header = tab.tabHeader;
                     if (header == null) continue;
                     header.style.paddingLeft = 4;
                     header.style.paddingRight = 4;
+                    header.style.fontSize = 20;
+                    header.style.flexBasis = UITK.StyleKeyword.Auto;
+                    header.style.flexGrow = 1;
+                    header.Query<UITK.Label>().ForEach(label => label.style.fontSize = 20);
                 }
 
                 // The PLAYERS tab is built once and refreshed in place, so the picked player and
@@ -539,6 +558,11 @@ namespace PoncePuck.Keybinds
                 // it sits under the list window and slides out from behind it.
                 _socialSectionVE.Add(MakePlayersView());
                 _ppkbPanel.Insert(0, MakePlayerDetailsSlot());
+                // MUSIC works the same way, for a song's details and its options.
+                _musicSectionVE.Add(MakeMusicView());
+                _ppkbPanel.Insert(0, MakeMusicPaneSlot());
+                // And COMMANDS, for the list of commands to pick from.
+                _ppkbPanel.Insert(0, MakeCommandPaneSlot());
 
                 // The window's footer: COFFEE? on the left, RESET / CLOSE on the right.
                 var footer = new PUI.ChildClassifier { name = "Footer" };
@@ -620,6 +644,7 @@ namespace PoncePuck.Keybinds
                 case PpkbTab.Positions: return _tabPositions;
                 case PpkbTab.Commands: return _tabCommands;
                 case PpkbTab.Social: return _tabPlayers;
+                case PpkbTab.Music: return _tabMusic;
                 default: return _tabSettings;
             }
         }
@@ -630,6 +655,8 @@ namespace PoncePuck.Keybinds
             if (t == PpkbTab.Settings) ShowSettingsTab();
             if (t == PpkbTab.Social) RequestMatchHistory(false);
             else HidePlayerDetailsAtOnce();   // the details window belongs to the PLAYERS tab
+            if (t != PpkbTab.Music) HideMusicPaneAtOnce();
+            if (t != PpkbTab.Commands) HideCommandListAtOnce();
 
             var tab = TabFor(t);
             if (_tabView != null && tab != null && _tabView.activeTab != tab)
@@ -646,6 +673,7 @@ namespace PoncePuck.Keybinds
             if (next == _tabPositions) ShowTab(PpkbTab.Positions);
             else if (next == _tabCommands) ShowTab(PpkbTab.Commands);
             else if (next == _tabPlayers) ShowTab(PpkbTab.Social);
+            else if (next == _tabMusic) ShowTab(PpkbTab.Music);
             else if (next == _tabSettings) ShowTab(PpkbTab.Settings);
         }
 
@@ -693,7 +721,7 @@ namespace PoncePuck.Keybinds
         {
             var wrap = new UITK.VisualElement();
 
-            wrap.Add(GameUI.Note("Override settings for each position. They apply automatically when you play that position."));
+            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards."));
 
             // Position picker: a row of game buttons, the chosen one highlighted
             var posTabBar = GameUI.Row(wrap: true);
@@ -1160,12 +1188,15 @@ namespace PoncePuck.Keybinds
             {
                 // Rebuild settings tab to reflect current config values
                 ShowSettingsTab();
+                RefreshMusicTab();
             }
         }
 
+        /// <summary>The saved, blocked or recent players changed. Only PLAYERS shows them: building the
+        /// other tabs again would throw away commands and position settings not applied yet.</summary>
         public void RefreshUI()
         {
-            RefreshPanelFields();
+            if (_playersView != null) RefreshPlayersData();
         }
 
         private void RepairUINavigateIfBroken()
