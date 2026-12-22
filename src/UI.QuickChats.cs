@@ -1,5 +1,5 @@
 // COMMANDS tab: the player's own quick chats (QuickChats.cs). The switch for the list that opens
-// while typing in chat is in SETTINGS, under TYPING IN CHAT.
+// while typing in chat is in SETTINGS, under CHAT.
 using System;
 using System.Collections.Generic;
 using UITK = UnityEngine.UIElements;
@@ -38,7 +38,7 @@ namespace PoncePuck.Keybinds
             keys.style.marginTop = 8;
             AddKeyRow(keys, "OPEN IN GAME", _cmd.quickChatKeys, OnChatBindsChanged);
             wrap.Add(keys);
-            var note = GameUI.Note("Your quick chats get their own page in the game's quick chat box. Press the OPEN IN GAME key, then 1 to 5. With more than five, press the key again for the next page. ALL sends to everyone, TEAM only to your team. Commands work too.");
+            var note = GameUI.Note("Your quick chats get their own page in the game's quick chat box. Bind an OPEN IN GAME key first (none is set at the start). In game, press it, then 1 to 5. With more than five, press the key again for the next page. ALL sends to everyone, TEAM only to your team. Commands work too.");
             note.style.marginBottom = 22;
             wrap.Add(note);
             return wrap;

@@ -478,14 +478,17 @@ namespace PoncePuck.Keybinds
                 colorHex = "#FFFFFF",
 
                 // Gameplay settings
-                enableRecentPlayers = true,
                 enableLiveLogging = true,
+                quickChatOldKeyCleared = true,   // nothing old to take off: a 6 bound after this stays
 
                 // Admin settings
                 enableAdminSettings = false
             };
             ApplyMusicSettings();
             ApplyChatSettings();
+            // The screen layout and the F5 stats go back to the game's own look at once too.
+            ApplyHudSettings();
+            Perf.LogLongFrames = _cmd.enableDebugLogging;
         }
     }
 }

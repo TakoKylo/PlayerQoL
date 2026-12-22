@@ -150,8 +150,17 @@ namespace PoncePuck.Keybinds
                 if (_cmd.puckCamKeys == null) _cmd.puckCamKeys = new List<string>();
                 if (_cmd.quickChats == null) _cmd.quickChats = new List<string>();
                 if (_cmd.quickChatKeys == null) _cmd.quickChatKeys = new List<string>();
+                // Key 6 used to open the quick chats by default; now no key does until one is picked.
+                // Take the old default off once, so a 6 bound after this stays.
+                if (!_cmd.quickChatOldKeyCleared)
+                {
+                    _cmd.quickChatOldKeyCleared = true;
+                    if (_cmd.quickChatKeys.Count == 1 && _cmd.quickChatKeys[0] == "6") _cmd.quickChatKeys.Clear();
+                }
                 ApplyMusicSettings();
                 ApplyChatSettings();
+                ApplyHudSettings();
+                Perf.LogLongFrames = _cmd.enableDebugLogging;
 
                 // Parse position settings from raw strings
                 _cmd.ParsePositionSettings();
@@ -189,6 +198,18 @@ namespace PoncePuck.Keybinds
             Mentions.Groups = _cmd.mentionGroups;
             Mentions.Enabled = _cmd.enableMentions;
             ChatPicker.SuggestCommands = _cmd.suggestCommands;
+        }
+
+        /// <summary>Hand the SCREEN and F5 stats settings to HudLayout.</summary>
+        private void ApplyHudSettings()
+        {
+            HudLayout.Corner = Enum.IsDefined(typeof(ScreenCorner), _cmd.statsCorner) ? _cmd.statsCorner : ScreenCorner.BottomRight;
+            HudLayout.Opacity = Mathf.Clamp(_cmd.statsOpacity, 0.1f, 1f);
+            HudLayout.Background = Mathf.Clamp01(_cmd.statsBackgroundOpacity);
+            HudLayout.FpsPingOnly = _cmd.statsFpsPingOnly;
+            HudLayout.UiWidth = Mathf.Clamp(_cmd.uiWidthPercent, HudLayout.MinUiWidth, 100f);
+            HudLayout.MusicCorner = Enum.IsDefined(typeof(ScreenCorner), _cmd.musicCorner) ? _cmd.musicCorner : ScreenCorner.BottomRight;
+            HudLayout.Changed();
         }
 
         /// <summary>Hand the MUSIC > OPTIONS to the music toast.</summary>

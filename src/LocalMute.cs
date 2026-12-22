@@ -1012,6 +1012,7 @@ namespace PoncePuck.LocalMute
         // rewritten every cell, so re-apply our per-row hooks and name styling.
         public static void Scoreboard_Render_Postfix(UIScoreboard __instance)
         {
+            long t = PoncePuck.Keybinds.Perf.Start();
             try
             {
                 var players = PoncePuck.Compat.Game.Players;
@@ -1022,6 +1023,7 @@ namespace PoncePuck.LocalMute
                 }
             }
             catch (Exception e) { Debug.LogError("[LocalMute] Scoreboard_Render_Postfix error: " + e); }
+            PoncePuck.Keybinds.Perf.Stop("scoreboard rows", t);
         }
 
         internal static void Scoreboard_UpdatePlayerUI(UIScoreboard ui, Player player)
@@ -1215,9 +1217,11 @@ namespace PoncePuck.LocalMute
                 if (Time.unscaledTime >= _nextPoll)
                 {
                     _nextPoll = Time.unscaledTime + 2.0f;
+                    long t = PoncePuck.Keybinds.Perf.Start();
                     LocalMuteStore.HotReloadIfChanged();
                     VoiceUtil.ApplyVolumeToAll();
                     PlayerTypingDetector.Poll();
+                    PoncePuck.Keybinds.Perf.Stop("mute list check", t);
                 }
             }
             catch (System.OverflowException) { /* Suppress Unity networking buffer overflow errors */ }

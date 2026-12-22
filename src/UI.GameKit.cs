@@ -248,7 +248,39 @@ namespace PoncePuck.Keybinds
             if (multiline) f.style.whiteSpace = WhiteSpace.Normal;
             if (onChange != null) f.RegisterValueChangedCallback(evt => onChange(evt.newValue ?? ""));
             input.Add(f);
+            if (looks != null && Array.IndexOf(looks, "bare") >= 0) OneShade(f);
             field = f;
+            return holder;
+        }
+
+        // The theme paints a bare text field's box twice: grey (45,45,45, its rule for every text
+        // field) and the text inside it again in black 40% (its bare rule). Keep one shade: the black
+        // 40% its other bare inputs use, like the sliders in a table row.
+        private static void OneShade(UITK.TextField field)
+        {
+            var box = field.Q(className: "unity-base-field__input");
+            if (box == null) return;
+            box.style.backgroundColor = new Color(0f, 0f, 0f, 0.4f);
+            foreach (var child in box.Children()) child.style.backgroundColor = Color.clear;
+        }
+
+        /// <summary>The game's dropdown row (#DropdownInput.dropdown-input > DropdownField#Dropdown.input-panel).</summary>
+        public static UITK.VisualElement DropdownInput(string label, List<string> choices, string value,
+                                                       Action<string> onChange, out UITK.DropdownField field,
+                                                       params string[] looks)
+        {
+            var holder = Holder(looks);
+            var input = new UITK.VisualElement { name = "DropdownInput" };
+            input.AddToClassList("dropdown-input");
+            holder.Add(input);
+
+            var d = new UITK.DropdownField(string.IsNullOrEmpty(label) ? null : label) { name = "Dropdown" };
+            d.AddToClassList("input-panel");
+            d.choices = choices ?? new List<string>();
+            d.SetValueWithoutNotify(value);
+            if (onChange != null) d.RegisterValueChangedCallback(evt => onChange(evt.newValue));
+            input.Add(d);
+            field = d;
             return holder;
         }
 

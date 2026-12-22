@@ -110,8 +110,10 @@ namespace PoncePuck.Keybinds
 
         private static void Row_Postfix(ChatMessage chatMessage, UIChatMessage uiChatMessage)
         {
+            long t = Perf.Start();
             try { ShowRow(chatMessage, uiChatMessage); }
             catch (Exception e) { Debug.LogWarning("[PPKB] Mention highlight failed: " + e.Message); }
+            Perf.Stop("chat mentions", t);
         }
 
         private static void StartInput_Postfix(UIChat __instance)

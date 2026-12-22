@@ -57,8 +57,10 @@ namespace PoncePuck.Keybinds
 
         // The player's own page in the game's quick chat box: "ALL|gg", "TEAM|man on"
         public List<string> quickChats = new List<string> { "ALL|ggs", "TEAM|gpas!" };
-        // Keys that open it. 1 to 5 open the game's own pages, so 6 is the next one
-        public List<string> quickChatKeys = new List<string> { "6" };
+        // Keys that open it: none until the player picks one (1 to 5 open the game's own pages)
+        public List<string> quickChatKeys = new List<string>();
+        // Key 6 opened it by default until 2026-12-22; that old default is taken off once
+        public bool quickChatOldKeyCleared;
         // Typing / in chat lists the commands, and the players for a command that needs one (default on)
         public bool suggestCommands = true;
 
@@ -195,7 +197,6 @@ namespace PoncePuck.Keybinds
         public bool enableDonor { get => enableTagCustomization; set => enableTagCustomization = value; }
 
         // Scoreboard/Scorebug customization settings
-        public bool enableRecentPlayers = true;  // Show Recent 50 players section (default on)
         public bool enableLiveLogging = true;  // Enable live logging functionality (default on)
 
         // Back / play-pause / next on the game's music toast, plus Spotify / YouTube Music (default on)
@@ -244,6 +245,17 @@ namespace PoncePuck.Keybinds
 
         // Keys that switch the puck cam on and off, for spectators and goalies
         public List<string> puckCamKeys = new List<string> { "B" };
+
+        // The game's F5 stats; the defaults are the game's own look (bottom right, 60% black box)
+        public ScreenCorner statsCorner = ScreenCorner.BottomRight;
+        public float statsOpacity = 1f;
+        public float statsBackgroundOpacity = 0.6f;
+        // One small line with the frame rate and ping in place of the simple stats box (default off)
+        public bool statsFpsPingOnly = false;
+        // How much of the screen's width the game's UI uses, centred, for ultrawide screens (100: all of it)
+        public float uiWidthPercent = 100f;
+        // The corner of the game's music player (default: the game's own, bottom right)
+        public ScreenCorner musicCorner = ScreenCorner.BottomRight;
 
         // Debug settings
         public bool enableDebugLogging = false;  // Enable debug logging (default off)

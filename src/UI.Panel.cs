@@ -99,11 +99,21 @@ namespace PoncePuck.Keybinds
         ClearInputActions();
         HookKeyboardEvent(false);
         PoncePuck.Compat.MouseCapture.Release(PanelCaptureToken);
+
+        // The mod's OnDisable resets it too, but Destroy waits for the end of the frame, and an
+        // Update in between would lay the game's UI out again (HudLayout.Tick runs from here).
+        // Not when a new runner has taken over in the meantime (the mod turned off and on in one
+        // frame): that would take its panel out of the UI bounds.
+        if (_instance == this) { try { HudLayout.Reset(); } catch { } }
     }
 
         private void Update()
         {
+            // Each part is timed: a slow one is named in Player.log (Perf).
+            Perf.CheckFrame();
+            long t = Perf.Start();
             ChatPicker.CheckStall();
+            Perf.Stop("chat lists", t);
 
             // Hook events once EventManager is available
             if (!_clientEventsHooked)
@@ -112,7 +122,9 @@ namespace PoncePuck.Keybinds
             }
 
             // Keep the PLAYER QOL button in the main and pause menus (throttled)
+            t = Perf.Start();
             EnsureMenuButtons();
+            Perf.Stop("menu buttons", t);
 
             // Handle ESC key to fully close panel
             // Check visibility using resolved style for more accurate detection
@@ -149,11 +161,18 @@ namespace PoncePuck.Keybinds
                 }
             }
             
+            t = Perf.Start();
             PuckCam.Tick();
+            Perf.Stop("puck cam", t);
+            t = Perf.Start();
+            HudLayout.Tick();
+            Perf.Stop("screen layout", t);
 
             // Position settings: a cheap read of the local player's position; a change is applied
             // once it has settled (see RefreshSuppression).
+            t = Perf.Start();
             RefreshSuppression();
+            Perf.Stop("position settings", t);
         }
 
         private Action<ClientConnected> _onClientConnected;
@@ -489,6 +508,8 @@ namespace PoncePuck.Keybinds
                 _ppkbPanel.style.right = 0;
                 _ppkbPanel.style.bottom = 0;
                 _ppkbPanel.style.display = UITK.DisplayStyle.None;
+                // UI WIDTH keeps it in the same bounds as the game's views (MATCH HISTORY's place moves in too).
+                HudLayout.SetLayer("panel", _ppkbPanel);
 
                 // The panel is a game Window (title bar + close X), the same control as the game's
                 // MATCH HISTORY window, and placed exactly like it. The game's theme gives

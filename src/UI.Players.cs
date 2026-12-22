@@ -283,11 +283,10 @@ namespace PoncePuck.Keybinds
             _playerIds.Clear();
 
             var cfg = Store.Config;
-            bool showRecent = _cmd == null || _cmd.enableRecentPlayers;
 
             foreach (var p in cfg.SavedPlayers) MergeLocal(p, saved: true, blocked: false, recent: false);
             foreach (var p in cfg.BlockedPlayers) MergeLocal(p, saved: false, blocked: true, recent: false);
-            if (showRecent) foreach (var p in cfg.RecentPlayers) MergeLocal(p, saved: false, blocked: false, recent: true);
+            foreach (var p in cfg.RecentPlayers) MergeLocal(p, saved: false, blocked: false, recent: true);
 
             if (_matchHistory != null)
             {
@@ -307,7 +306,6 @@ namespace PoncePuck.Keybinds
                         PlayerEntry e;
                         if (!_playerEntries.TryGetValue(part.steamId, out e))
                         {
-                            if (!showRecent) continue;
                             e = new PlayerEntry { SteamId = part.steamId };
                             _playerEntries[part.steamId] = e;
                         }
@@ -479,9 +477,7 @@ namespace PoncePuck.Keybinds
             if (_playersStatusLabel != null)
             {
                 string status;
-                if (_cmd != null && !_cmd.enableRecentPlayers)
-                    status = "SAVED AND BLOCKED PLAYERS ONLY. SHOW RECENT PLAYERS IS OFF IN SETTINGS.";
-                else if (_matchHistoryPhase == PUI.LoadPhase.Failed)
+                if (_matchHistoryPhase == PUI.LoadPhase.Failed)
                     status = "COULDN'T LOAD MATCH HISTORY. SHOWING SAVED, BLOCKED AND RECENTLY SEEN PLAYERS.";
                 else if (_matchHistory == null)
                     status = "LOADING MATCH HISTORY...";

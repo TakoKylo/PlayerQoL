@@ -64,6 +64,11 @@ namespace PoncePuck.Keybinds
 
         private static bool IsLatest(int run) { lock (_lock) return _run == run; }
 
+        // Every worker thread still going, old runs' too, with the connection it has open. The game
+        // can't close while one of them is stuck on a station (Unity waits for the threads with no
+        // time limit), so Shutdown ends them first.
+        private static readonly Dictionary<Thread, HttpWebRequest> _workers = new Dictionary<Thread, HttpWebRequest>();
+
         // ---- decoded audio, a ring of stereo sample pairs ----
         // The game reads with Read; the decode thread writes. Both only touch
         // the ring under the lock, in short stretches, so neither blocks the other for long.
@@ -97,7 +102,45 @@ namespace PoncePuck.Keybinds
                     _ring = new float[_ringPairs * 2];
                 }
             }
-            new Thread(() => Run(run, station)) { IsBackground = true, Name = "PlayerQoL radio" }.Start();
+            var worker = new Thread(() =>
+            {
+                try { Run(run, station); }
+                finally { lock (_lock) _workers.Remove(Thread.CurrentThread); }
+            }) { IsBackground = true, Name = "PlayerQoL radio" };
+            lock (_lock) _workers[worker] = null;
+            worker.Start();
+        }
+
+        /// <summary>The game is closing, or the mod is turned off: stop, and wait (a short while) for
+        /// the worker threads to be gone. A playing stream ends within a frame by itself. One that is
+        /// stuck waiting for the station gets its connection cut.</summary>
+        public static void Shutdown(int waitMs)
+        {
+            Stop();
+            if (WaitForWorkers(waitMs / 2)) return;
+
+            List<HttpWebRequest> stuck;
+            lock (_lock) stuck = new List<HttpWebRequest>(_workers.Values);
+            // Cutting a connection can take a moment, so on its own thread, and the wait stays short.
+            new Thread(() =>
+            {
+                foreach (var request in stuck)
+                    if (request != null) { try { request.Abort(); } catch { } }
+            }) { IsBackground = true, Name = "PlayerQoL radio close" }.Start();
+            if (!WaitForWorkers(waitMs / 2)) Log("threads still open while closing: " + WorkerCount);
+        }
+
+        private static int WorkerCount { get { lock (_lock) return _workers.Count; } }
+
+        private static bool WaitForWorkers(int waitMs)
+        {
+            var clock = Stopwatch.StartNew();
+            while (WorkerCount > 0)
+            {
+                if (clock.ElapsedMilliseconds >= waitMs) return false;
+                Thread.Sleep(10);
+            }
+            return true;
         }
 
         public static void Stop()
@@ -159,7 +202,8 @@ namespace PoncePuck.Keybinds
                 }
                 Log(station.Name + (giveUp ? " failed: " : " dropped, connecting again: ") + error);
                 if (giveUp) return;
-                Thread.Sleep(1000 * drops);
+                // A wait that ends as soon as the run is over, so stopping isn't held up by it.
+                for (int waited = 0; waited < 1000 * drops && IsLatest(run); waited += 50) Thread.Sleep(50);
             }
         }
 
@@ -175,15 +219,17 @@ namespace PoncePuck.Keybinds
             {
                 if (_run != run) return;
                 _request = request;
+                _workers[Thread.CurrentThread] = request;
             }
 
-            using (var response = request.GetResponse())
-            using (var body = response.GetResponseStream())
-            using (var ice = new IcyStream(body, ParseMetaInt(response.Headers), title =>
+            WebResponse response = null;
+            try
             {
-                lock (_lock) if (_run == run) _title = title;
-            }))
-            {
+                response = request.GetResponse();
+                var ice = new IcyStream(response.GetResponseStream(), ParseMetaInt(response.Headers), title =>
+                {
+                    lock (_lock) if (_run == run) _title = title;
+                });
                 // MpegFile can't decode an endless stream: it takes the stream's length from a VBR /
                 // LAME header frame when there is one (too short for live radio), or overflows when
                 // there isn't. So the frames are read here and handed to NLayer's frame decoder
@@ -212,6 +258,13 @@ namespace PoncePuck.Keybinds
                     played.Start();
                     Log("playing " + station.Name + " " + frame.SampleRate + " Hz");
                 }
+            }
+            finally
+            {
+                // A radio stream never ends, and closing the response would try to read it to its
+                // end. Cut the connection first so closing returns at once.
+                try { request.Abort(); } catch { }
+                try { if (response != null) response.Close(); } catch { }
             }
         }
 

@@ -58,6 +58,9 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
                 // The follow-the-puck camera for spectators and goalies.
                 PoncePuck.Keybinds.PuckCam.Patch(_harmony);
 
+                // The music player's slide comes from the side of its corner (SETTINGS > SCREEN).
+                PoncePuck.Keybinds.HudLayout.Patch(_harmony);
+
                 // (Live-gradient marker rendering moved into TagMod — clients with TagMod
                 // installed get the animated [[G|...]] / [[N|...]] effects automatically.)
 
@@ -109,6 +112,7 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
         try { PoncePuck.Keybinds.ChatPicker.Detach(); } catch { }
         try { PoncePuck.Keybinds.QuickChats.Close(); } catch { }
         try { PoncePuck.Keybinds.PuckCam.Stop(); } catch { }
+        try { PoncePuck.Keybinds.HudLayout.Reset(); } catch { }
         
         try { _harmony?.UnpatchSelf(); } catch { }
         try { if (_host != null) UnityEngine.Object.Destroy(_host); } catch { }

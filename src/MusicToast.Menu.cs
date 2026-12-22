@@ -20,6 +20,10 @@ namespace PoncePuck.Keybinds
         // pull tab changes that for all of them, until it is used again.
         private enum Pull { ByItself, Out, Away }
         private static Pull _pull = Pull.ByItself;
+        // The tab put the toast away after its own button paused the music, or the music was paused
+        // while the toast was away: it isn't kept up for that pause (ShouldBeVisible_Postfix). A
+        // pause made while it shows keeps it up again.
+        private static bool _pausedTuckedAway;
 
         // A menu is up, and no PLAYER QOL window over it (the toast would sit on its corner).
         private static bool InMenu
@@ -42,10 +46,14 @@ namespace PoncePuck.Keybinds
             }
         }
 
-        private const float TabWidth = 32f, TabHeight = 80f;
+        // TabInset is the music view's border in the theme, where the toast's top or bottom edge sits.
+        private const float TabWidth = 32f, TabHeight = 80f, TabInset = 16f, TabRadius = 8f;
         private static UITK.VisualElement _tab, _tabArrow, _player;
-        private static float _tabRight = -1f;
-        private static bool? _tabPointsOut;
+        // Where the tab was put last: its side, top or bottom, and its distance from the screen's edge.
+        private static bool _tabPlaced, _tabLeft, _tabTop;
+        private static float _tabSide;
+        private static bool _tabAtEdge = true;   // at the screen's edge: the toast is away
+        private static bool? _tabArrowRight;
         private static bool _tabHovered;
         private static Color _tabColor = new Color(0.1f, 0.1f, 0.1f, 0.9f);
 
@@ -54,14 +62,11 @@ namespace PoncePuck.Keybinds
             _player = player;
             _tab = new UITK.VisualElement { name = "PQMusicTab" };
             _tab.style.position = Position.Absolute;
-            _tab.style.bottom = 16;
             _tab.style.width = TabWidth;
             _tab.style.height = TabHeight;
             _tab.style.alignItems = Align.Center;
             _tab.style.justifyContent = Justify.SpaceEvenly;
-            _tab.style.borderTopLeftRadius = 8;
-            _tab.style.borderBottomLeftRadius = 8;
-            _tab.style.display = DisplayStyle.None;
+            _tab.style.display = DisplayStyle.None;   // placed and rounded by PlaceTab, for the toast's corner
 
             _tab.Add(TabIcon(NoteIcon, 20f));
             _tabArrow = TabIcon(ArrowIcon, 14f);
@@ -74,6 +79,7 @@ namespace PoncePuck.Keybinds
                 if (e.button != 0) return;
                 e.StopPropagation();
                 Safe(() => _pull = _ui != null && _ui.IsVisible ? Pull.Away : Pull.Out);
+                _pausedTuckedAway = _pull == Pull.Away;
                 // Popping up for a new song doesn't count as being out: AWAY also ends that.
                 if (_pull == Pull.Away && VisibleUntilField != null && _ui != null) VisibleUntilField.SetValue(_ui, 0d);
             });
@@ -113,30 +119,52 @@ namespace PoncePuck.Keybinds
             var parent = _view.parent;
             if (parent != null && (_tab.parent != parent || parent.IndexOf(_tab) != parent.IndexOf(_view) + 1)) _tab.PlaceInFront(_view);
 
-            // While the toast slides, its slide moves the tab too (DrawerSlide).
+            // While the toast slides, its slide moves the tab too (DrawerSlide). The game's own
+            // slide doesn't, so a tab not placed yet is placed at once, never shown unplaced.
             bool isOut = _ui.IsVisible;
-            if (!_sliding) PlaceTab(_view.style.display.value == DisplayStyle.None ? HiddenBy() : 0f);
-            if (_tabPointsOut == !isOut) return;
-            _tabPointsOut = !isOut;
-            _tabArrow.style.scale = new Scale(new Vector3(isOut ? 1f : -1f, 1f, 1f));   // drawn pointing right
+            if (!_sliding || !_tabPlaced) PlaceTab(_view.style.display.value == DisplayStyle.None ? HiddenBy() : 0f);
+            // Drawn pointing right. It points to the screen's edge while the toast is out (that is
+            // where it goes), and away from it while the toast is tucked away.
+            bool right = HudLayout.MusicOnLeft ? !isOut : isOut;
+            if (_tabArrowRight == right) return;
+            _tabArrowRight = right;
+            _tabArrow.style.scale = new Scale(new Vector3(right ? 1f : -1f, 1f, 1f));
         }
 
-        // How far the toast has to go to be off the screen.
+        // How far the toast has to go sideways to be off the screen: right from a right corner, left
+        // (negative) from a left one. 0 while it isn't laid out.
         private static float HiddenBy()
         {
-            float by = _view != null && _player != null ? _view.layout.width - _player.layout.xMin : 0f;
-            return float.IsNaN(by) ? 0f : Mathf.Max(0f, by);
+            return _view != null && _player != null ? HudLayout.MusicHiddenX(_view, _player) : 0f;
         }
 
-        // On the toast's left edge, wherever the toast is: this far from its place, up to the edge of
-        // the screen.
+        // On the toast's inner edge (its left from a right corner, its right from a left one),
+        // wherever the toast is: "away" from its place, up to the edge of the screen.
         private static void PlaceTab(float away)
         {
             if (_tab == null) return;
-            float right = Mathf.Max(0f, HiddenBy() - away);
-            if (Mathf.Abs(right - _tabRight) < 0.1f) return;
-            _tabRight = right;
-            _tab.style.right = right;
+            bool left = HudLayout.MusicOnLeft, top = HudLayout.MusicAtTop;
+            // At the edge once the toast is off the screen, also when the slide went past that
+            // (the toast's place moved while it slid).
+            float side = Mathf.Max(0f, left ? away - HiddenBy() : HiddenBy() - away);
+            if (_tabPlaced && left == _tabLeft && top == _tabTop && Mathf.Abs(side - _tabSide) < 0.1f) return;
+            bool turned = !_tabPlaced || left != _tabLeft;
+            _tabPlaced = true;
+            _tabLeft = left;
+            _tabTop = top;
+            _tabSide = side;
+            _tabAtEdge = side < 0.5f;
+            _tab.style.left = left ? new StyleLength(side) : StyleKeyword.Auto;
+            _tab.style.right = left ? StyleKeyword.Auto : new StyleLength(side);
+            _tab.style.top = top ? new StyleLength(TabInset) : StyleKeyword.Auto;
+            _tab.style.bottom = top ? StyleKeyword.Auto : new StyleLength(TabInset);
+            if (!turned) return;
+            // Rounded on the side away from the toast, so it looks like a piece of it.
+            _tab.style.borderTopLeftRadius = left ? 0f : TabRadius;
+            _tab.style.borderBottomLeftRadius = left ? 0f : TabRadius;
+            _tab.style.borderTopRightRadius = left ? TabRadius : 0f;
+            _tab.style.borderBottomRightRadius = left ? TabRadius : 0f;
+            _tabArrowRight = null;
         }
 
         private static bool _sliding;
@@ -174,12 +202,18 @@ namespace PoncePuck.Keybinds
             {
                 // Coming from hidden the toast may not have a layout yet: its place is only known
                 // once the slide is under way, so ask for it at every step.
+                // Faded out, it can't be seen where it is, so it comes in from the edge.
                 float start = element.style.translate.value.x.value;
-                bool hidden = start <= 0f && element.style.opacity.value <= 0f;
+                bool hidden = element.style.opacity.value <= 0f;
                 if (!InMenu) return Follow(Game.TweenToShown(element));
-                bool fromEdge = hidden || Mathf.Abs(start - HiddenBy()) < 1f || start == 0f && _tabRight <= 0f;
+                bool fromEdge = hidden || Mathf.Abs(start - HiddenBy()) < 1f || start == 0f && _tabAtEdge;
                 return Follow(TweenUtils.AnimateLinearly(Seconds, step =>
-                    Pose(element, (fromEdge ? HiddenBy() : start) * (1f - Ease(step)))));
+                {
+                    Pose(element, (fromEdge ? HiddenBy() : start) * (1f - Ease(step)));
+                    // At the end it is in its place, which is known without a layout: a slide that
+                    // ends before the first layout (a long frame) must not leave it unseen there.
+                    if (step >= 1f) element.style.opacity = 1f;
+                }));
             }
 
             public override Tween TweenToHidden(UITK.VisualElement element)
@@ -195,7 +229,7 @@ namespace PoncePuck.Keybinds
             private static void Pose(UITK.VisualElement element, float away)
             {
                 // Not laid out yet, so its place isn't known: not to be seen there for a moment.
-                element.style.opacity = HiddenBy() > 0f ? 1f : 0f;
+                element.style.opacity = HiddenBy() != 0f ? 1f : 0f;
                 element.style.translate = new Translate(away, 0f);
                 PlaceTab(away);
             }
@@ -211,8 +245,9 @@ namespace PoncePuck.Keybinds
         private static void ClearTab()
         {
             _tab = _tabArrow = _player = null;
-            _tabRight = -1f;
-            _tabPointsOut = null;
+            _tabPlaced = false;
+            _tabAtEdge = true;
+            _tabArrowRight = null;
             _sliding = false;
         }
 

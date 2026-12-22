@@ -51,23 +51,34 @@ namespace PoncePuck.Keybinds
         }
 
         /// <summary>The browser window with YouTube Music as its open tab, or zero.</summary>
+        /// <remarks>
+        /// Never reads the title of one of the game's own windows. For a window of this process,
+        /// GetWindowText asks the thread that owns it (the game's main thread) and waits for the
+        /// answer, with no time limit. While the game closes that thread doesn't answer: it waits for
+        /// this one to end, so the game hung on quit. Other processes' titles are read directly.
+        /// </remarks>
         public static IntPtr FindWindow()
         {
             const int maxChars = 512;
             IntPtr found = IntPtr.Zero;
             IntPtr buffer = Marshal.AllocHGlobal(maxChars * 2);
+            uint self = GetCurrentProcessId();
             try
             {
                 int looked = 0;
                 for (var window = GetTopWindow(IntPtr.Zero); window != IntPtr.Zero && looked++ < 5000; window = GetWindow(window, 2))   // the next one down
                 {
                     if (!IsWindowVisible(window)) continue;
-                    int length = GetWindowText(window, buffer, maxChars);
-                    if (length <= 0 || Marshal.PtrToStringUni(buffer, length).IndexOf("YouTube Music", StringComparison.Ordinal) < 0) continue;
                     // A browser's (or its installed app's) window, not say a folder of that name.
-                    length = GetClassName(window, buffer, maxChars);
+                    // The class first: reading it never waits on the window's owner.
+                    int length = GetClassName(window, buffer, maxChars);
                     string kind = length > 0 ? Marshal.PtrToStringUni(buffer, length) : string.Empty;
                     if (kind != "Chrome_WidgetWin_1" && kind != "MozillaWindowClass") continue;
+                    uint owner;
+                    GetWindowThreadProcessId(window, out owner);
+                    if (owner == self) continue;   // a browser view inside the game (a mod's), see above
+                    length = GetWindowText(window, buffer, maxChars);
+                    if (length <= 0 || Marshal.PtrToStringUni(buffer, length).IndexOf("YouTube Music", StringComparison.Ordinal) < 0) continue;
                     if (!IsIconic(window)) return window;
                     found = window;     // minimized: only if there is no better one
                 }
@@ -216,5 +227,7 @@ namespace PoncePuck.Keybinds
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll", EntryPoint = "GetWindowTextW")] private static extern int GetWindowText(IntPtr window, IntPtr buffer, int max);
         [DllImport("user32.dll", EntryPoint = "GetClassNameW")] private static extern int GetClassName(IntPtr window, IntPtr buffer, int max);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
     }
 }

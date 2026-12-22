@@ -302,8 +302,10 @@ namespace PoncePuck.Keybinds
                     __result = present && (recent || hovered);
                     return;
                 }
+                // Paused with its own button: kept up so it can be played again, unless the pull tab
+                // put it away after that pause (the game would show it again only once something plays).
                 var state = GlobalStateManager.MusicPlaybackState;
-                if (!__result && _userPausedLocal && state.HasSongs && !state.IsServerDriven && SettingsManager.MusicVolume > 0f)
+                if (!__result && _userPausedLocal && !_pausedTuckedAway && state.HasSongs && !state.IsServerDriven && SettingsManager.MusicVolume > 0f)
                     __result = true;
             }
             catch { }
@@ -824,8 +826,10 @@ namespace PoncePuck.Keybinds
             catch { }
         }
 
-        /// <summary>Take the injected controls out again and give the game its music back (mod disabled).</summary>
-        internal static void Remove()
+        /// <summary>Take the injected controls out again and give the game its music back. waitForRadio
+        /// (the mod itself is going) also waits a short while for the radio's threads to end; turning
+        /// MUSIC CONTROLS off doesn't, so the game never freezes on a station that is still connecting.</summary>
+        internal static void Remove(bool waitForRadio = false)
         {
             Cleanup();
             _attemptedView = null;
@@ -839,7 +843,8 @@ namespace PoncePuck.Keybinds
             _switchOnPlayUntil = 0f;
             StopOwnSongs();
             GiveBackSpeakers();
-            RadioStream.Stop();
+            if (waitForRadio) RadioStream.Shutdown(2000);
+            else RadioStream.Stop();
             DestroyStreamOutput();
             _radioStation = null;
             _radioPausedForPlay = false;
@@ -871,7 +876,7 @@ namespace PoncePuck.Keybinds
             ClearProgress();
             _pickGame = _pickSpotify = _pickYouTube = _pickRadio = null;
             _name = null; _artist = null; _cover = null; _subtitle = null; _link = null;
-            _userPausedLocal = false; _wasMenuOpen = false; _shownKey = null;
+            _userPausedLocal = false; _pausedTuckedAway = false; _wasMenuOpen = false; _shownKey = null;
             if (redraw) { Redraw(false); _ui = null; }
         }
 
@@ -1348,6 +1353,9 @@ namespace PoncePuck.Keybinds
                     {
                         PauseMethod.Invoke(am.Music, null);
                         _userPausedLocal = true;
+                        // A new pause: kept up until the tab puts it away, if it shows now. Paused
+                        // with a music key while it is away, it stays away.
+                        _pausedTuckedAway = _ui == null || !_ui.IsVisible;
                     }
                     else
                     {
@@ -1672,12 +1680,17 @@ namespace PoncePuck.Keybinds
     /// <summary>Drives <see cref="MusicToast"/> each frame and runs the Windows media session reader.</summary>
     internal sealed class MusicToastRunner : MonoBehaviour
     {
+        // The game is closing: OnQuitting has already waited for the threads.
+        private static bool _quitting;
+
         private void OnEnable()
         {
             WindowsMedia.Logger = message => Debug.LogWarning(message);
             RadioStream.Logger = message => Debug.LogWarning(message);
             RadioDirectory.Logger = message => Debug.LogWarning(message);
             AudioSettings.OnAudioConfigurationChanged += MusicToast.OnAudioDeviceChanged;
+            Application.quitting -= OnQuitting;
+            Application.quitting += OnQuitting;
             if (MusicToast.Enabled) WindowsMedia.Start();
         }
 
@@ -1685,17 +1698,41 @@ namespace PoncePuck.Keybinds
         {
             AudioSettings.OnAudioConfigurationChanged -= MusicToast.OnAudioDeviceChanged;
             WindowsMedia.Stop();
-            MusicToast.Remove();
+            // Only the mod going away waits for the radio's threads. This also runs when Update
+            // turns the runner off after an error, where the game must not stop for a station
+            // that is still connecting, and at quit, where OnQuitting has already waited.
+            MusicToast.Remove(!_quitting && !PoncePuck_Keybinds_ClientMod.IsModEnabled);
+        }
+
+        // The quit hook stays while the runner exists, also once an error has turned it off
+        // (MUSIC CONTROLS can start the media session again after that).
+        private void OnDestroy()
+        {
+            Application.quitting -= OnQuitting;
+        }
+
+        // The game waits for every thread to end before it closes, with no time limit, so a radio
+        // station that is still connected, or the media session's worker in the middle of a call,
+        // would keep it open. End them first.
+        private static void OnQuitting()
+        {
+            _quitting = true;
+            try { RadioStream.Shutdown(2000); }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Radio close: " + e.Message); }
+            try { WindowsMedia.Shutdown(1500); }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Media session close: " + e.Message); }
         }
 
         private void Update()
         {
+            long t = Perf.Start();
             try { MusicToast.Tick(); }
             catch (Exception e)
             {
                 Debug.LogWarning("[PPKB] Music toast: " + e.Message);
                 enabled = false;
             }
+            Perf.Stop("music player", t);
         }
     }
 }

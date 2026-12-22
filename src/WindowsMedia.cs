@@ -113,6 +113,23 @@ namespace PoncePuck.Keybinds
             _wake.Set();
         }
 
+        /// <summary>
+        /// The game is closing: stop, and wait (up to waitMs) for the worker to end. When Unity shuts
+        /// Mono down it waits, with no time limit, for every thread it can't stop, and a worker in the
+        /// middle of a call into Windows is one of those. Between polls the worker ends at once.
+        /// </summary>
+        public static void Shutdown(int waitMs)
+        {
+            Stop();
+            var thread = _thread;
+            if (thread == null || !thread.IsAlive) return;
+            try
+            {
+                if (!thread.Join(waitMs)) Log("still busy while the game closes");
+            }
+            catch { }
+        }
+
         public static void Send(MediaCommand command)
         {
             lock (_lock) _commands.Enqueue(command);
