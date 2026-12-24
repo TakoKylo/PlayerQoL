@@ -342,6 +342,7 @@ namespace PoncePuck.Keybinds
             if (!IsPanelOpen) return;
             bool changed = TakeChatBinds();
             changed |= TakePositionSettings();
+            changed |= TakePositionKeys();
             if (changed) SaveConfigsAndRefresh();
         }
 
@@ -351,6 +352,7 @@ namespace PoncePuck.Keybinds
             {
                 TakeChatBinds();
                 TakePositionSettings();
+                TakePositionKeys();
                 return true;
             }
             catch (Exception e) { Debug.LogException(e); SafeEcho("Couldn't save your changes: " + e.Message); return false; }

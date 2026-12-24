@@ -55,6 +55,9 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
                 // The player's own page in the game's quick chat box.
                 PoncePuck.Keybinds.QuickChats.Patch(_harmony);
 
+                // The game's keys, per position.
+                PoncePuck.Keybinds.PositionKeys.Patch(_harmony);
+
                 // The follow-the-puck camera for spectators and goalies.
                 PoncePuck.Keybinds.PuckCam.Patch(_harmony);
 
@@ -112,6 +115,7 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
         try { PoncePuck.Keybinds.ChatPicker.Detach(); } catch { }
         try { PoncePuck.Keybinds.QuickChats.Close(); } catch { }
         try { PoncePuck.Keybinds.PuckCam.Stop(); } catch { }
+        try { PoncePuck.Keybinds.PositionKeys.Stop(); } catch { }
         try { PoncePuck.Keybinds.HudLayout.Reset(); } catch { }
         
         try { _harmony?.UnpatchSelf(); } catch { }

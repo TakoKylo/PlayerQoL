@@ -177,6 +177,7 @@ namespace PoncePuck.Keybinds
                 // list doesn't stay overridden, then put the position's current list on top.
                 if (AnyOverrideApplied) RestoreOverriddenSettings();
                 if (HasPositionOverrides(position)) ApplyPositionSettings(position);
+                PositionKeys.Apply(position, _cmd.positionKeys);
             }
             catch (Exception ex)
             {
@@ -230,6 +231,7 @@ namespace PoncePuck.Keybinds
 
             _lastAppliedPosition = position;
             if (HasPositionOverrides(position)) ApplyPositionSettings(position);
+            PositionKeys.Apply(position, _cmd.positionKeys);
         }
 
         // ---------- low-level Q/E dive suppression + ESC blocking ----------
@@ -522,6 +524,7 @@ namespace PoncePuck.Keybinds
 
         private void RestoreOverriddenSettings()
         {
+            PositionKeys.Clear();
             try
             {
                 if (_appliedFOV)

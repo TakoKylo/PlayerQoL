@@ -65,6 +65,7 @@ namespace PoncePuck.Keybinds
         catch { }
         
         // Clean up UI elements before destroying
+        try { EndGameKeyCapture(); } catch { }
         try
         {
             if (_ppkbPanel != null)
@@ -742,7 +743,7 @@ namespace PoncePuck.Keybinds
         {
             var wrap = new UITK.VisualElement();
 
-            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards."));
+            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards. KEYBINDS does the same for the game's keys: add one, pick the action and press BIND."));
 
             // Position picker: a row of game buttons, the chosen one highlighted
             var posTabBar = GameUI.Row(wrap: true);
@@ -778,6 +779,7 @@ namespace PoncePuck.Keybinds
 
             // Load existing entries and show first tab
             RefreshPositionSettingRows();
+            RefreshPositionKeyRows();
             ShowPositionTab(HockeyPosition.LeftWing);
 
             return wrap;
@@ -852,6 +854,7 @@ namespace PoncePuck.Keybinds
             addBtn.style.marginBottom = 10;
             content.Add(addBtn);
 
+            content.Add(MakePositionKeys(pos));
             return content;
         }
 
