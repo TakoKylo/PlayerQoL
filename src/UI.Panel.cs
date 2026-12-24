@@ -743,7 +743,7 @@ namespace PoncePuck.Keybinds
         {
             var wrap = new UITK.VisualElement();
 
-            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards. KEYBINDS does the same for the game's keys: add one, pick the action and press BIND."));
+            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards. KEYBINDS does the same for the game's keys: add one, pick the action, then press BIND or choose a TYPE. Anything you don't change stays as your usual setting."));
 
             // Position picker: a row of game buttons, the chosen one highlighted
             var posTabBar = GameUI.Row(wrap: true);
