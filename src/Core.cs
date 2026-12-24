@@ -147,6 +147,7 @@ namespace PoncePuck.Keybinds
                     _cmd.prefills = new List<string>();
                 }
 
+                if (_cmd.positionKeys == null) _cmd.positionKeys = new List<string>();
                 if (_cmd.puckCamKeys == null) _cmd.puckCamKeys = new List<string>();
                 if (_cmd.quickChats == null) _cmd.quickChats = new List<string>();
                 if (_cmd.quickChatKeys == null) _cmd.quickChatKeys = new List<string>();

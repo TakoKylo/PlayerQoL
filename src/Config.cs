@@ -68,6 +68,9 @@ namespace PoncePuck.Keybinds
         // e.g., "RW:FOV:90", "G:Handedness:Left"
         public List<string> positionSettingsRaw = new List<string>();
 
+        // Game keys per position: "POSITION|ACTION|MODIFIER|KEY", e.g. "G|Stop||<Mouse>/leftButton"
+        public List<string> positionKeys = new List<string>();
+
         // Runtime-only parsed list (not serialized)
         [NonSerialized]
         public List<PositionSettingEntry> positionSettings = new List<PositionSettingEntry>();
@@ -117,7 +120,7 @@ namespace PoncePuck.Keybinds
             }
         }
         
-        private static HockeyPosition ParsePosition(string s)
+        internal static HockeyPosition ParsePosition(string s)
         {
             switch (s.ToUpper())
             {
@@ -152,7 +155,7 @@ namespace PoncePuck.Keybinds
             }
         }
         
-        private static string PositionToShortString(HockeyPosition pos)
+        internal static string PositionToShortString(HockeyPosition pos)
         {
             switch (pos)
             {
