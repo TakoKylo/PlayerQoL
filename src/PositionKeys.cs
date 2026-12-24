@@ -16,7 +16,8 @@ namespace PoncePuck.Keybinds
             public HockeyPosition Position;
             public string Action;      // the game's name for it: "Stop", "Dash Left"
             public string Modifier;    // input path, "" for none
-            public string Path;        // input path: "<Mouse>/leftButton"
+            public string Path;        // input path: "<Mouse>/leftButton", "" for the player's usual key
+            public string Interactions; // press, double press, toggle... as the game writes it ("" is a press), null for the usual one
         }
 
         private static readonly MethodInfo _rebind = AccessTools.Method(typeof(InputManager), "RebindAction", new[] { typeof(string), typeof(string), typeof(string) });
@@ -26,7 +27,8 @@ namespace PoncePuck.Keybinds
         private static int _held;      // the game is changing or saving keys: ours are off
         private static bool _ready;
 
-        // ------------------------------------------------------------------ saved as "G|Stop||<Mouse>/leftButton"
+        // ------------------------------------------------------------------ saved as "G|Stop||<Mouse>/leftButton|Toggle"
+        // The last part is left out while the type is the player's usual one.
 
         public static List<Entry> Parse(List<string> saved)
         {
@@ -35,17 +37,27 @@ namespace PoncePuck.Keybinds
             foreach (string line in saved)
             {
                 var parts = (line ?? "").Split('|');
-                if (parts.Length != 4 || parts[1].Length == 0 || parts[3].Length == 0) continue;
+                if (parts.Length < 4 || parts.Length > 5 || parts[1].Length == 0) continue;
+                string interactions = parts.Length == 5 && IsKnown(parts[4]) ? parts[4] : null;
+                if (parts[3].Length == 0 && interactions == null) continue;
                 var position = CommandKeybindConfig.ParsePosition(parts[0]);
                 if (position != HockeyPosition.None)
-                    entries.Add(new Entry { Position = position, Action = parts[1], Modifier = parts[2], Path = parts[3] });
+                    entries.Add(new Entry { Position = position, Action = parts[1], Modifier = parts[2], Path = parts[3], Interactions = interactions });
             }
             return entries;
         }
 
         public static string Format(Entry entry)
         {
-            return CommandKeybindConfig.PositionToShortString(entry.Position) + "|" + entry.Action + "|" + entry.Modifier + "|" + entry.Path;
+            return CommandKeybindConfig.PositionToShortString(entry.Position) + "|" + entry.Action + "|" + entry.Modifier + "|" + entry.Path
+                + (entry.Interactions == null ? "" : "|" + entry.Interactions);
+        }
+
+        // The input system throws on a type it doesn't know, so a mistyped one can't go through.
+        private static bool IsKnown(string interactions)
+        {
+            var type = InputUtils.GetKeyBindInteractionFromInteraction(interactions, KeyBindInteractionType.Press);
+            return InputUtils.GetInteractionFromKeyBindInteraction(type) == interactions;
         }
 
         // ------------------------------------------------------------------ in the game
@@ -112,9 +124,11 @@ namespace PoncePuck.Keybinds
             foreach (var entry in _live)
             {
                 KeyBind own;
-                // Press, hold, double press... stays as the player has it in the game's settings.
-                if (InputManager.KeyBinds.TryGetValue(entry.Action, out own))
-                    Bind(entry.Action, entry.Modifier, entry.Path, own.Interactions);
+                if (!InputManager.KeyBinds.TryGetValue(entry.Action, out own)) continue;
+                // Whatever the position doesn't set stays as the player has it in the game's settings.
+                bool ownKey = string.IsNullOrEmpty(entry.Path);
+                Bind(entry.Action, ownKey ? own.ModifierPath : entry.Modifier, ownKey ? own.Path : entry.Path,
+                     entry.Interactions ?? own.Interactions);
             }
         }
 
