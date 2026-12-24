@@ -34,6 +34,16 @@ using PUI = global::UI;
 
 namespace PoncePuck.Keybinds
 {
+    /// <summary>MUSIC > OPTIONS > START WITH: the music that plays when the game starts.</summary>
+    public enum StartupMusic
+    {
+        Game = 0,      // the game's own songs, as in the game
+        Radio = 1,     // the station that played last
+        Spotify = 2,
+        YouTube = 3,
+        Nothing = 4
+    }
+
     internal static partial class MusicToast
     {
         private const string ExtrasName = "PQMusicExtras";
@@ -119,6 +129,17 @@ namespace PoncePuck.Keybinds
         private static string _shownKey;          // what the toast last showed for YOUR MUSIC
         private static Texture2D _yoursCover;
         private static int _yoursCoverVersion = -1;
+
+        // ---- START WITH ----
+        /// <summary>MUSIC > OPTIONS > START WITH.</summary>
+        public static StartupMusic Startup = StartupMusic.Game;
+        /// <summary>The station that played last (saved), where START WITH RADIO begins.</summary>
+        public static string LastStationUrl;
+        /// <summary>A different station started: the runner saves it as the last one.</summary>
+        public static Action<string> StationChanged;
+        // Once per run of the game: a static, so turning the mod off and on again doesn't repeat it.
+        private static bool _startupDone;
+        private static float _startupSince = -1f;
 
         // ---- RADIO ----
         private static RadioStation _radioStation;
@@ -588,6 +609,8 @@ namespace PoncePuck.Keybinds
             if (!_enabled) return;
             var state = GlobalStateManager.MusicPlaybackState;
             TrackSong(state.Song);
+
+            if (!_startupDone) TickStartup();
 
             var now = YourMedia;
             UpdateSource(now);
@@ -1255,9 +1278,69 @@ namespace PoncePuck.Keybinds
             if (stations.Count == 0) return;
             _radioIndex = ((index % stations.Count) + stations.Count) % stations.Count;
             _radioStation = stations[_radioIndex];
+            if (_radioStation.Url != LastStationUrl)
+            {
+                LastStationUrl = _radioStation.Url;
+                try { StationChanged?.Invoke(LastStationUrl); }
+                catch (Exception e) { Debug.LogWarning("[PPKB] Could not save the radio station: " + e.Message); }
+            }
             _radioKey = null;
             _radioPausedForPlay = false;
             RadioStream.Start(_radioStation);
+        }
+
+        // START WITH, once, in the menus after the game starts. The game starts its own songs by
+        // itself; this switches away from them the way the toast's buttons do.
+        private static void TickStartup()
+        {
+            var am = Audio;
+            var mode = ModeOf(am);
+            if (mode == Mode.None) return;                   // the game's music isn't up yet
+            float time = Time.unscaledTime;
+            if (_startupSince < 0f) _startupSince = time;
+            // Straight onto a server from the start: that server's music, not this.
+            if (mode != Mode.Local || am.IsServerDriven) { _startupDone = true; return; }
+
+            switch (Startup)
+            {
+                case StartupMusic.Nothing:
+                    // Paused as soon as the first song plays (it is still loading before that).
+                    if (GlobalStateManager.MusicPlaybackState.IsPlaying)
+                    {
+                        PauseMethod.Invoke(am.Music, null);
+                        _startupDone = true;
+                    }
+                    else if (time - _startupSince > 30f) _startupDone = true;
+                    return;
+
+                case StartupMusic.Radio:
+                    // Picking RADIO pauses an app that is playing: Windows has to have said so first.
+                    if (!WindowsMedia.HasRead && time - _startupSince < 5f) return;
+                    _startupDone = true;
+                    if (!_radioEnabled) return;
+                    var stations = RadioStream.Stations;
+                    if (stations.Count == 0) return;
+                    _radioIndex = 0;
+                    for (int i = 0; i < stations.Count; i++)
+                        if (stations[i].Url == LastStationUrl) { _radioIndex = i; break; }
+                    PickRadio();
+                    return;
+
+                case StartupMusic.Spotify:
+                case StartupMusic.YouTube:
+                    // Before Windows has answered, every app looks closed, and picking would open
+                    // one that is already running.
+                    if (!WindowsMedia.HasRead && time - _startupSince < 5f) return;
+                    _startupDone = true;
+                    // Playing if it is open, opened if not: the same as its button.
+                    if (Startup == StartupMusic.Spotify) { if (_spotifyOn) PickSpotify(); }
+                    else if (_youTubeOn) PickYouTubeMusic();
+                    return;
+
+                default:
+                    _startupDone = true;
+                    return;
+            }
         }
 
         /// <summary>Play one of the saved stations now (TUNE in the settings).</summary>

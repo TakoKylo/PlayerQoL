@@ -17,6 +17,17 @@ namespace PoncePuck.Keybinds
         TopLeft = 3
     }
 
+    /// <summary>The F5 stats' text. Game is the game's own (values white, names dimmed); the others
+    /// are high contrast: every line at full strength in that colour, with a dark edge.</summary>
+    public enum StatsTextColor
+    {
+        Game = 0,
+        White = 1,
+        Yellow = 2,
+        Green = 3,
+        Cyan = 4
+    }
+
     /// <summary>
     /// Layout options for the game's own UI, set in SETTINGS:
     ///
@@ -51,6 +62,7 @@ namespace PoncePuck.Keybinds
         public static float Opacity = 1f;
         public static float Background = GameBackground;
         public static bool FpsPingOnly;
+        public static StatsTextColor TextColor = StatsTextColor.Game;
         public static bool ServerPanel = true;          // the main menu's join/host box, shown with the stats
         public static float UiWidth = 100f;            // % of the screen's width the game's UI uses
         public static ScreenCorner MusicCorner = ScreenCorner.BottomRight;
@@ -163,6 +175,7 @@ namespace PoncePuck.Keybinds
         private static ScreenCorner _laidCorner;
         private static float _laidOpacity, _laidBackground, _laidUnder;
         private static bool _laidCompact;
+        private static StatsTextColor _laidColor;
 
         private static void TickStats()
         {
@@ -193,7 +206,8 @@ namespace PoncePuck.Keybinds
             }
 
             if (!_statsLaidOut || mode != _laidMode || Corner != _laidCorner || Opacity != _laidOpacity
-                || Background != _laidBackground || compact != _laidCompact || under != _laidUnder)
+                || Background != _laidBackground || compact != _laidCompact || under != _laidUnder
+                || TextColor != _laidColor)
             {
                 _statsLaidOut = true;
                 _laidMode = mode;
@@ -202,6 +216,7 @@ namespace PoncePuck.Keybinds
                 _laidBackground = Background;
                 _laidCompact = compact;
                 _laidUnder = under;
+                _laidColor = TextColor;
                 ApplyStats(compact, under);
             }
             if (compact) RefreshCompact();
@@ -235,6 +250,46 @@ namespace PoncePuck.Keybinds
                 Place(_compact, Corner, 0f, false);
                 SetOpacity(_compact, Opacity);
                 _compact.style.backgroundColor = new Color(0f, 0f, 0f, Background);
+            }
+
+            foreach (var box in new[] { _simple, _networking, _info, _compact })
+                if (box != null) PaintStatsText(box, TextColor);
+        }
+
+        // Our own names in the one-line strip ("FPS", "PING"), dimmed like the game's.
+        private const string CompactKeyClass = "ppkb-stats-key";
+        private static readonly Color CompactKeyColor = new Color(1f, 1f, 1f, 0.45f);
+
+        private static Color? StatsColorOf(StatsTextColor color)
+        {
+            switch (color)
+            {
+                case StatsTextColor.White: return Color.white;
+                case StatsTextColor.Yellow: return new Color(1f, 0.89f, 0.1f);
+                case StatsTextColor.Green: return new Color(0.2f, 1f, 0.35f);
+                case StatsTextColor.Cyan: return new Color(0.2f, 0.9f, 1f);
+                default: return null;
+            }
+        }
+
+        // The game's stats labels are made once (UIDebug only changes their text), so the colour
+        // stays on them. GAME takes it off again: the theme's colours come back, and the strip's
+        // names get their dimmed white back.
+        private static void PaintStatsText(VisualElement box, StatsTextColor color)
+        {
+            var paint = StatsColorOf(color);
+            foreach (var label in box.Query<Label>().ToList())
+            {
+                if (paint.HasValue)
+                {
+                    label.style.color = paint.Value;
+                    label.style.textShadow = new TextShadow { offset = new Vector2(1f, 1f), blurRadius = 0f, color = Color.black };
+                }
+                else
+                {
+                    label.style.color = label.ClassListContains(CompactKeyClass) ? (StyleColor)CompactKeyColor : StyleKeyword.Null;
+                    label.style.textShadow = StyleKeyword.Null;
+                }
             }
         }
 
@@ -345,8 +400,9 @@ namespace PoncePuck.Keybinds
         private static Label KeyLabel(string text)
         {
             var label = new Label(text) { pickingMode = PickingMode.Ignore };
+            label.AddToClassList(CompactKeyClass);
             label.style.fontSize = 12;
-            label.style.color = new Color(1f, 1f, 1f, 0.45f);
+            label.style.color = CompactKeyColor;
             label.style.marginRight = 4;
             return label;
         }
@@ -403,6 +459,7 @@ namespace PoncePuck.Keybinds
                 box.style.opacity = StyleKeyword.Null;
                 box.style.backgroundColor = StyleKeyword.Null;
                 box.style.visibility = StyleKeyword.Null;
+                PaintStatsText(box, StatsTextColor.Game);
             }
             if (_compact != null) _compact.RemoveFromHierarchy();
             _compact = null;

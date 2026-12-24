@@ -452,21 +452,31 @@ namespace PoncePuck.Keybinds
                 MusicToast.SetEnabled(on);
                 rest.SetEnabled(on);
                 ShowRadioSection();
-            })));
-            root.Add(GameUI.Note("Adds buttons, a progress bar and your other music (Spotify, YouTube, radio) to the game's music player. Otherwise the game's player stays as it is."));
+            }), MakeMusicCornerRow()));
+            root.Add(GameUI.Note("MUSIC CONTROLS adds buttons, a progress bar and your other music (Spotify, YouTube, radio) to the game's music player. With it off, the game's player is left as it is. CORNER works with MUSIC CONTROLS on or off, and the player slides in from that side of the screen."));
+
+            int startup = Mathf.Clamp((int)_cmd.startupMusic, 0, StartupChoices.Count - 1);
+            rest.Add(GameUI.Section("WHEN THE GAME STARTS", GameUI.DropdownInput("START WITH", StartupChoices, StartupChoices[startup], v =>
+            {
+                int i = StartupChoices.IndexOf(v);
+                if (i < 0) return;
+                MusicToast.Startup = _cmd.startupMusic = (StartupMusic)i;
+                SaveConfigsAndRefresh();
+            }, out _)));
+            rest.Add(GameUI.Note("RADIO plays the station you listened to last and needs INTERNET RADIO turned on. SPOTIFY and YOUTUBE open the app if it isn't running, the same as their buttons on the player. If you join a server right away, you get that server's music instead."));
 
             rest.Add(GameUI.Section("SHOW ON THE PLAYER",
                 MusicToggle("SPOTIFY", _cmd.showSpotify, on => { _cmd.showSpotify = on; MusicToast.SetSpotify(on); }),
                 MusicToggle("YOUTUBE", _cmd.showYouTube, on => { _cmd.showYouTube = on; MusicToast.SetYouTube(on); }),
                 MusicToggle("INTERNET RADIO", _cmd.enableRadio, SetRadioOn),
                 MusicToggle("SONG POPUPS IN MATCHES", _cmd.songPopupsInMatches, on => { _cmd.songPopupsInMatches = on; MusicToast.SongPopupsInMatches = on; })));
-            rest.Add(GameUI.Note("Turning off SPOTIFY or YOUTUBE removes that app's button, and the player ignores it. YOUTUBE covers browsers and any other player that isn't Spotify. Without song popups, the player only shows in the pause menu during a match."));
+            rest.Add(GameUI.Note("Turning off SPOTIFY or YOUTUBE removes that app's button, and the player stops following that app. YOUTUBE covers browsers and any other player that isn't Spotify. Without song popups, the player only shows in the pause menu during a match."));
 
             rest.Add(GameUI.Section("GAME SONGS",
                 MusicToggle("MY SONGS ON SERVERS", _cmd.mySongsOnServers, on => { _cmd.mySongsOnServers = on; MusicToast.SetMySongsOnServers(on); }),
                 MusicToggle("MUSIC FROM THE ARENA SPEAKERS", _cmd.arenaMusicSpeakers, on => { _cmd.arenaMusicSpeakers = on; MusicToast.SetArenaSound(on); }),
                 MusicToggle("PAUSE GAME MUSIC DURING PLAY", _cmd.pauseGameMusicDuringPlay, on => { _cmd.pauseGameMusicDuringPlay = on; MusicToast.SetPauseGameMusicDuringPlay(on); })));
-            rest.Add(GameUI.Note("MY SONGS ON SERVERS plays your own songs instead of the server's, on every server. Only you hear them. Turn off the arena speakers and music in matches sounds as clear as in the menus."));
+            rest.Add(GameUI.Note("MY SONGS ON SERVERS plays your own songs instead of the server's, on every server, and only you hear them. With the arena speakers off, music in matches sounds as clear as it does in the menus."));
 
             rest.Add(GameUI.Section("SPOTIFY, YOUTUBE AND RADIO",
                 MusicToggle("SWITCH TO MY MUSIC WHEN IT PLAYS", _cmd.switchToMyMusic, on => { _cmd.switchToMyMusic = on; MusicToast.SwitchToMyMusic = on; }),
@@ -480,9 +490,12 @@ namespace PoncePuck.Keybinds
             AddKeyRow(keys, "NEXT", _cmd.musicNextKeys);
             AddKeyRow(keys, "BACK", _cmd.musicBackKeys);
             rest.Add(keys);
-            rest.Add(GameUI.Note("These keys work in matches too, on whichever music is playing. Click a key to remove it."));
+            rest.Add(GameUI.Note("These keys work in matches too, on whichever music is playing."));
             root.Add(rest);
         }
+
+        // In StartupMusic's order.
+        private static readonly List<string> StartupChoices = new List<string> { "GAME MUSIC", "RADIO", "SPOTIFY", "YOUTUBE", "NOTHING" };
 
         private UITK.VisualElement MusicToggle(string label, bool value, Action<bool> set)
         {
@@ -496,17 +509,28 @@ namespace PoncePuck.Keybinds
             ShowRadioSection();
         }
 
-        private void AddKeyRow(PUI.Table table, string name, List<string> keys, Action onChange = null)
+        private void AddKeyRow(PUI.Table table, string name, List<string> keys)
         {
-            Action save = () => { SaveConfigsAndRefresh(); onChange?.Invoke(); };
+            // The COMMANDS and POSITIONS warnings name these keys too.
+            Action save = () => { SaveConfigsAndRefresh(); OnChatBindsChanged(); };
             var chips = MakeChipsRoot();
-            RefreshChordChips(keys, chips, save);
-            var bind = GameUI.RowButton("BIND", () => StartChordCapture(name, spec =>
+            RefreshChordChips(keys, chips);
+            var actions = GameUI.Row();
+            actions.Add(GameUI.RowButton("BIND", () => StartChordCapture(name, spec =>
             {
-                AddChord(keys, spec, chips, save);
+                AddChord(keys, spec, chips);
                 save();
-            }));
-            GameUI.AddRow(table, new UITK.Label(name), chips, bind);
+            })));
+            var clear = GameUI.RowButton("CLEAR", () =>
+            {
+                if (keys.Count == 0) return;
+                keys.Clear();
+                RefreshChordChips(keys, chips);
+                save();
+            });
+            clear.style.marginLeft = 8;
+            actions.Add(clear);
+            GameUI.AddRow(table, new UITK.Label(name), chips, actions);
         }
     }
 }

@@ -36,9 +36,9 @@ namespace PoncePuck.Keybinds
             var keys = GameUI.Table(false,
                 GameUI.Column("Action", "", grow: 1f), GameUI.Column("Keys", "KEYS", grow: 1f), GameUI.Column("Actions", "", fit: true));
             keys.style.marginTop = 8;
-            AddKeyRow(keys, "OPEN IN GAME", _cmd.quickChatKeys, OnChatBindsChanged);
+            AddKeyRow(keys, "OPEN IN GAME", _cmd.quickChatKeys);
             wrap.Add(keys);
-            var note = GameUI.Note("Your quick chats get their own page in the game's quick chat box. Bind an OPEN IN GAME key first (none is set at the start). In game, press it, then 1 to 5. With more than five, press the key again for the next page. ALL sends to everyone, TEAM only to your team. Commands work too.");
+            var note = GameUI.Note("Your quick chats get their own page in the game's quick chat box. Bind an OPEN IN GAME key first, since it has none by default. In game, press it, then 1 to 5. With more than five, press the key again for the next page. ALL sends to everyone, TEAM only to your team. Commands work too.");
             note.style.marginBottom = 22;
             wrap.Add(note);
             return wrap;

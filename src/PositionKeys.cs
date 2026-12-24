@@ -22,6 +22,17 @@ namespace PoncePuck.Keybinds
 
         private static readonly MethodInfo _rebind = AccessTools.Method(typeof(InputManager), "RebindAction", new[] { typeof(string), typeof(string), typeof(string) });
         private static readonly MethodInfo _interactions = AccessTools.Method(typeof(InputManager), "SetActionInteractions", new[] { typeof(string), typeof(string) });
+        // Every binding change makes the input system work out all of the game's bindings again,
+        // straight away, and each key is two changes (key, then type). Held off, they're worked
+        // out once at the end. The switch is internal to the input system: without it everything
+        // still works, one key at a time.
+        private static readonly MethodInfo _defer = AccessTools.Method(typeof(UnityEngine.InputSystem.InputActionRebindingExtensions), "DeferBindingResolution");
+
+        private static IDisposable Batch()
+        {
+            try { return _defer != null ? _defer.Invoke(null, null) as IDisposable : null; }
+            catch { return null; }
+        }
 
         private static List<Entry> _live = new List<Entry>();
         private static int _held;      // the game is changing or saving keys: ours are off
@@ -81,6 +92,20 @@ namespace PoncePuck.Keybinds
                 _ready = true;
             }
             catch (Exception e) { Debug.LogWarning("[PPKB] Position keys patch failed: " + e.Message); }
+
+            // The game's SETTINGS names each key from the action as it is bound right now, which
+            // while a position's keys are on is the position's key (next to the player's own type).
+            // It is drawn with the player's own keys on, so SETTINGS always shows those, and a
+            // rebind there doesn't look as if it failed. Apart from the rest: without it only that
+            // display is off.
+            try
+            {
+                var paint = AccessTools.Method(typeof(UISettings), "PaintKeyBinds");
+                if (paint == null) throw new MissingMemberException("UISettings.PaintKeyBinds");
+                h.Patch(paint, prefix: new HarmonyMethod(typeof(PositionKeys), nameof(Hold_Prefix)),
+                               finalizer: new HarmonyMethod(typeof(PositionKeys), nameof(Paint_Finalizer)));
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Position keys SETTINGS patch failed: " + e.Message); }
         }
 
         /// <summary>Before the patches come off: without them the position's keys could get saved.</summary>
@@ -100,13 +125,27 @@ namespace PoncePuck.Keybinds
         {
             if (!_ready) return;
             var wanted = position == HockeyPosition.None ? new List<Entry>() : Parse(saved).FindAll(e => e.Position == position);
-            if (wanted.Count == 0 && _live.Count == 0) return;
+            // Every save of the panel comes through here while a position is played. Rebinding
+            // resets the input actions, which drops a key that is held down at that moment, so
+            // nothing is touched unless the keys really changed.
+            if (SameEntries(wanted, _live)) return;
 
-            TakeOff();
-            _live = wanted;
-            PutOn();
+            using (Batch())
+            {
+                TakeOff();
+                _live = wanted;
+                PutOn();
+            }
             RefreshHints();
             Debug.Log("[PPKB] Position keys for " + position + ": " + wanted.Count);
+        }
+
+        private static bool SameEntries(List<Entry> a, List<Entry> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (Format(a[i]) != Format(b[i])) return false;
+            return true;
         }
 
         private static void TakeOff()
@@ -153,16 +192,26 @@ namespace PoncePuck.Keybinds
         // These run inside each other (a rebind also saves): only the outermost counts.
         private static void Hold_Prefix()
         {
-            if (_held++ == 0) TakeOff();
+            if (_held++ == 0 && _live.Count > 0)
+                using (Batch()) TakeOff();
         }
 
         private static void Release_Finalizer()
         {
             if (_held > 0 && --_held == 0 && _live.Count > 0)
             {
-                PutOn();
+                using (Batch()) PutOn();
                 RefreshHints();
             }
+        }
+
+        // After SETTINGS drew its keys. No RefreshHints here: its KeyBindsSaved would mark
+        // SETTINGS to be drawn again, and that would come back here every frame. The hints
+        // weren't drawn in between, so they still show the position's keys.
+        private static void Paint_Finalizer()
+        {
+            if (_held > 0 && --_held == 0 && _live.Count > 0)
+                using (Batch()) PutOn();
         }
     }
 }

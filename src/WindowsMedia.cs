@@ -95,6 +95,12 @@ namespace PoncePuck.Keybinds
         /// <summary>False once the API turned out to be missing (not Windows 10 1809+, or blocked).</summary>
         public static bool Available { get { return !_unavailable; } }
 
+        private static volatile bool _hasRead;
+
+        /// <summary>True once Windows has been asked what plays (or can't be): before that, every
+        /// app looks closed.</summary>
+        public static bool HasRead { get { return _hasRead || _unavailable; } }
+
         public static void Start()
         {
             if (_running || _unavailable) return;
@@ -183,6 +189,7 @@ namespace PoncePuck.Keybinds
                 {
                     try { Poll(manager); }
                     catch (Exception e) { Log("poll failed: " + e.Message); }
+                    _hasRead = true;
                     _wake.WaitOne(PollMilliseconds);
                 }
             }

@@ -98,7 +98,7 @@ namespace PoncePuck.Keybinds
             keys.style.flexShrink = 1;
             keys.style.minWidth = 0;
             row.Chips = MakeChipsRoot();
-            RefreshChordChips(row.Chords, row.Chips, OnChatBindsChanged);
+            RefreshChordChips(row.Chords, row.Chips);
             keys.Add(row.Chips);
             row.Clash = GameUI.Note("");
             row.Clash.enableRichText = false;             // has the player's own text in it
@@ -109,7 +109,8 @@ namespace PoncePuck.Keybinds
 
             var actions = MakeChatBindActions(
                 () => BindChatRow(row),
-                () => { GameUI.RemoveRow(table, row.Row); rows.Remove(row); OnChatBindsChanged(); });
+                () => { GameUI.RemoveRow(table, row.Row); rows.Remove(row); OnChatBindsChanged(); },
+                () => { row.Chords.Clear(); RefreshChordChips(row.Chords, row.Chips); OnChatBindsChanged(); });
             row.Row = GameUI.AddRow(table, left, keys, actions);
             rows.Add(row);
             return row;
@@ -119,7 +120,7 @@ namespace PoncePuck.Keybinds
         {
             StartChordCapture(BindTitle(row.Text.value, row.Prefill ? "BIND PREFILL" : "BIND COMMAND"), spec =>
             {
-                AddChord(row.Chords, spec, row.Chips, OnChatBindsChanged);
+                AddChord(row.Chords, spec, row.Chips);
                 OnChatBindsChanged();
             });
         }
@@ -129,11 +130,12 @@ namespace PoncePuck.Keybinds
         // The theme's warning colour (its .toastPanel.warning).
         private static readonly Color ClashColor = new Color(0.902f, 0.627f, 0.235f, 1f);
 
-        // A row was added, removed, renamed or got other keys.
+        // A row was added, removed, renamed or got other keys (here, in POSITIONS or in a key row).
         private void OnChatBindsChanged()
         {
             foreach (var row in _cmdRows) PaintClash(row);
             foreach (var row in _prefRows) PaintClash(row);
+            PaintPositionClashes();
             PaintCommandList();
         }
 
@@ -156,6 +158,7 @@ namespace PoncePuck.Keybinds
                 if (ListContainsSpecEquivalent(_cmd.puckCamKeys, spec)) others.Add("PUCK CAM");
                 if (ListContainsSpecEquivalent(_cmd.quickChatKeys, spec)) others.Add("MY QUICK CHATS");
                 others.AddRange(GameActionsOn(chord));
+                others.AddRange(PositionKeysOn(chord));
                 if (others.Count > 0) lines.Add(key + " is also " + string.Join(", ", others) + ".");
             }
             row.Clash.text = string.Join("\n", lines);
@@ -250,41 +253,35 @@ namespace PoncePuck.Keybinds
             return chipsRoot;
         }
 
-        private static UITK.VisualElement MakeChatBindActions(Action onBind, Action onRemove)
+        /// <summary>BIND, CLEAR (takes the row's keys off; left out when onClear is null), REMOVE.</summary>
+        private static UITK.VisualElement MakeChatBindActions(Action onBind, Action onRemove, Action onClear = null)
         {
             var actions = GameUI.Row();
-            var bind = GameUI.RowButton("BIND", onBind);
+            actions.Add(GameUI.RowButton("BIND", onBind));
+            if (onClear != null)
+            {
+                var clear = GameUI.RowButton("CLEAR", onClear);
+                clear.style.marginLeft = 8;
+                actions.Add(clear);
+            }
             var remove = GameUI.RowButton("REMOVE", onRemove);
             remove.style.marginLeft = 8;
-            actions.Add(bind);
             actions.Add(remove);
             return actions;
         }
 
-        private void AddChord(List<string> chords, string spec, UITK.VisualElement chipsRoot, Action onRemoved = null)
+        private void AddChord(List<string> chords, string spec, UITK.VisualElement chipsRoot)
         {
             if (!SpecValid(spec)) return;
             if (ListContainsSpecEquivalent(chords, spec)) return;
             chords.Add(spec);
-            RefreshChordChips(chords, chipsRoot, onRemoved);
+            RefreshChordChips(chords, chipsRoot);
         }
 
-        private void RefreshChordChips(List<string> chords, UITK.VisualElement chipsRoot, Action onRemoved = null)
+        private void RefreshChordChips(List<string> chords, UITK.VisualElement chipsRoot)
         {
             chipsRoot.Clear();
-            for (int i = 0; i < chords.Count; i++)
-            {
-                var idx = i;
-                chipsRoot.Add(MakeChip(chords[i], () =>
-                {
-                    if (idx >= 0 && idx < chords.Count)
-                    {
-                        chords.RemoveAt(idx);
-                        RefreshChordChips(chords, chipsRoot, onRemoved);
-                        onRemoved?.Invoke();
-                    }
-                }));
-            }
+            foreach (string spec in chords) chipsRoot.Add(MakeChip(spec));
         }
 
         private static string JoinComma(List<string> list) => (list == null || list.Count == 0) ? "" : string.Join(", ", list);

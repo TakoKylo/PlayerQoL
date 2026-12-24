@@ -63,7 +63,8 @@ namespace PoncePuck.Keybinds
             RestoreOverriddenSettings();
         }
         catch { }
-        
+        try { FlushConfigSave(); } catch { }
+
         // Clean up UI elements before destroying
         try { EndGameKeyCapture(); } catch { }
         try
@@ -174,6 +175,8 @@ namespace PoncePuck.Keybinds
             t = Perf.Start();
             RefreshSuppression();
             Perf.Stop("position settings", t);
+
+            TickConfigSave();
         }
 
         private Action<ClientConnected> _onClientConnected;
@@ -743,7 +746,7 @@ namespace PoncePuck.Keybinds
         {
             var wrap = new UITK.VisualElement();
 
-            wrap.Add(GameUI.Note("Set different game settings for each position. They take effect when you play that position, and your normal settings come back afterwards. KEYBINDS does the same for the game's keys: add one, pick the action, then press BIND or choose a TYPE. Anything you don't change stays as your usual setting."));
+            wrap.Add(GameUI.Note("Give each position its own game settings. They apply while you play that position, and your normal settings come back afterwards. KEYBINDS does the same for the game's keys: add one, pick the action, then press BIND for a new key, choose a TYPE (like DOUBLE PRESS or HOLD), or both. Anything you leave alone keeps your usual setting."));
 
             // Position picker: a row of game buttons, the chosen one highlighted
             var posTabBar = GameUI.Row(wrap: true);
@@ -1169,23 +1172,15 @@ namespace PoncePuck.Keybinds
         const float GAP = 8f;
 
         /// <summary>
-        /// One bound chord: the game's keycap / mouse glyphs (ControlText, as in its rebind popup
-        /// and hints) on the theme's input shade, with a small game button to remove it.
+        /// One bound chord: the game's own keycap / mouse glyphs (ControlText, as in its rebind
+        /// popup and hints), bare, like the POSITIONS keys. ControlText ignores the pointer, so the
+        /// row's CLEAR button takes keys off, not a click on them.
         /// </summary>
-        private UITK.VisualElement MakeChip(string spec, Action onRemove)
+        private UITK.VisualElement MakeChip(string spec)
         {
-            var chip = GameUI.Row();
-            chip.style.marginRight = GAP;
-            chip.style.marginTop = 2; chip.style.marginBottom = 2;
-            chip.style.paddingLeft = 8; chip.style.paddingRight = 4;
-            chip.style.paddingTop = 4; chip.style.paddingBottom = 4;
-            chip.style.backgroundColor = new Color(0f, 0f, 0f, 0.4f);   // .bare input shade
-
-            chip.Add(new PUI.ControlText { Text = ChordGlyphText(spec) });
-
-            var remove = GameUI.Button("X", onRemove, small: true);
-            remove.style.marginLeft = GAP;
-            chip.Add(remove);
+            var chip = new PUI.ControlText { Text = ChordGlyphText(spec) };
+            chip.style.marginRight = GAP * 2;       // keeps two chords apart: one chord's keys are joined by " + "
+            chip.style.marginTop = 4; chip.style.marginBottom = 4;
             return chip;
         }
 

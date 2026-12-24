@@ -229,6 +229,10 @@ namespace PoncePuck.Keybinds
         public bool songPopupsInMatches = true;
         // Internet radio as another music to pick on the toast (default off)
         public bool enableRadio = false;
+        // The music that plays when the game starts (default: the game's own songs, as in the game)
+        public StartupMusic startupMusic = StartupMusic.Game;
+        // The radio station that played last, where START WITH RADIO begins
+        public string radioLastStation = "";
         // Internet radio stations for the toast, "Name|URL" (Icecast / Shoutcast MP3)
         public List<string> radioStations = new List<string>
         {
@@ -255,6 +259,8 @@ namespace PoncePuck.Keybinds
         public float statsBackgroundOpacity = 0.6f;
         // One small line with the frame rate and ping in place of the simple stats box (default off)
         public bool statsFpsPingOnly = false;
+        // The stats' text: the game's own look, or one high-contrast colour for all of it
+        public StatsTextColor statsTextColor = StatsTextColor.Game;
         // The main menu's IP ADDRESS / PORT / PASSWORD / JOIN SERVER / HOST SERVER box, which the game
         // shows while the F5 stats are on (default on, as in the game)
         public bool statsServerPanel = true;

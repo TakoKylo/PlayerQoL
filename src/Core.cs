@@ -208,6 +208,7 @@ namespace PoncePuck.Keybinds
             HudLayout.Opacity = Mathf.Clamp(_cmd.statsOpacity, 0.1f, 1f);
             HudLayout.Background = Mathf.Clamp01(_cmd.statsBackgroundOpacity);
             HudLayout.FpsPingOnly = _cmd.statsFpsPingOnly;
+            HudLayout.TextColor = Enum.IsDefined(typeof(StatsTextColor), _cmd.statsTextColor) ? _cmd.statsTextColor : StatsTextColor.Game;
             HudLayout.ServerPanel = _cmd.statsServerPanel;
             HudLayout.UiWidth = Mathf.Clamp(_cmd.uiWidthPercent, HudLayout.MinUiWidth, 100f);
             HudLayout.MusicCorner = Enum.IsDefined(typeof(ScreenCorner), _cmd.musicCorner) ? _cmd.musicCorner : ScreenCorner.BottomRight;
@@ -233,6 +234,49 @@ namespace PoncePuck.Keybinds
             MusicToast.SongPopupsInMatches = _cmd.songPopupsInMatches;
             MusicToast.SetRadioStations(_cmd.radioStations);
             MusicToast.SetRadioEnabled(_cmd.enableRadio);
+            MusicToast.Startup = Enum.IsDefined(typeof(StartupMusic), _cmd.startupMusic) ? _cmd.startupMusic : StartupMusic.Game;
+            MusicToast.LastStationUrl = _cmd.radioLastStation;
+            MusicToast.StationChanged = url =>
+            {
+                _cmd.radioLastStation = url ?? "";
+                SaveConfigSoon();
+            };
+        }
+
+        // A value that changes while playing (the last radio station) is written once, a moment
+        // after it stops changing and never while the puck is live: a file write can take a while
+        // (an antivirus scans it), and skipping through stations would write on every press.
+        private float _configSaveAt = -1f;
+
+        private void SaveConfigSoon() { _configSaveAt = Time.unscaledTime + 3f; }
+
+        // From Update.
+        private void TickConfigSave()
+        {
+            if (_configSaveAt < 0f || Time.unscaledTime < _configSaveAt) return;
+            try { if (GlobalStateManager.GameState.Phase == GamePhase.Play) return; } catch { }
+            _configSaveAt = -1f;
+            SaveConfigFile();
+        }
+
+        // The mod or the game is closing: a change still waiting is written now.
+        private void FlushConfigSave()
+        {
+            if (_configSaveAt < 0f) return;
+            _configSaveAt = -1f;
+            SaveConfigFile();
+        }
+
+        // Only the file: none of SaveConfigsAndRefresh's rebuilding of keys and position settings.
+        private void SaveConfigFile()
+        {
+            try
+            {
+                if (_cmd.positionSettings == null) _cmd.positionSettings = new List<PositionSettingEntry>();
+                _cmd.SerializePositionSettings();
+                AtomicWrite(CmdPath, JsonUtility.ToJson(_cmd, true));
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Could not save the config: " + e.Message); }
         }
 
         public void SaveConfigsAndRefresh()
@@ -259,6 +303,7 @@ namespace PoncePuck.Keybinds
                 string cmdJson = JsonUtility.ToJson(_cmd, true);
                 Debug.Log($"[PPKB] Commands JSON to write ({cmdJson.Length} chars)");
                 AtomicWrite(CmdPath, cmdJson);
+                _configSaveAt = -1f;     // a waiting change went into this write too
 
                 RebuildLookups();
                 ResetInputActions();

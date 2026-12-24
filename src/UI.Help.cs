@@ -50,10 +50,10 @@ namespace PoncePuck.Keybinds
             _settingsSectionVE.Clear();
 
             _settingsSectionVE.Add(MakeScreenSection());
-            _settingsSectionVE.Add(GameUI.Note("UI WIDTH is for ultrawide screens: the game's HUD and menus stay in the middle of the screen, in this share of its width. FIT 16:9 works it out for your screen, about 75% on 21:9 and 50% on 32:9. Names over players and dimmed backgrounds still use the whole screen. The music player slides in from the side of its corner."));
+            _settingsSectionVE.Add(GameUI.Note("UI WIDTH is for ultrawide screens. It keeps the game's HUD and menus in the middle of the screen, using this much of its width. FIT 16:9 sets the right width for your screen, about 75% on 21:9 and 50% on 32:9. Names over players and dimmed backgrounds still cover the whole screen. The music player stays in the middle area, in the corner you pick in MUSIC > OPTIONS."));
 
             _settingsSectionVE.Add(MakeStatsSection());
-            _settingsSectionVE.Add(GameUI.Note("Press " + HudLayout.StatsKey + " in game to switch the stats between off, simple and advanced, or pick one under SHOW. FPS AND PING ONLY turns the simple stats into one small line."));
+            _settingsSectionVE.Add(GameUI.Note("Press " + HudLayout.StatsKey + " in game to switch the stats between off, simple and advanced, or pick one under SHOW. FPS AND PING shows the simple stats as one small line, and " + HudLayout.StatsKey + " keeps that style. Every TEXT COLOR except GAME is high contrast: the text is fully bright with a dark outline, so it's easier to read over the ice."));
 
             _settingsSectionVE.Add(MakeChatSection());
             _settingsSectionVE.Add(GameUI.Note("Type / in chat to see the commands. After a command that needs a player, like /vk, the list shows the players, and picking one fills in their Steam ID (that works even for names with spaces). Type @ to mention a player or a team, or click a player on the scoreboard and choose MENTION."));
@@ -62,13 +62,13 @@ namespace PoncePuck.Keybinds
                 GameUI.Column("Action", "PUCK CAM", grow: 1f), GameUI.Column("Keys", "", grow: 1f), GameUI.Column("Actions", "", fit: true));
             AddKeyRow(keys, "FOLLOW THE PUCK", _cmd.puckCamKeys);
             _settingsSectionVE.Add(keys);
-            _settingsSectionVE.Add(GameUI.Note("Spectators and goalies can switch to a camera that follows the puck, like the jumbotron. Press the key again to switch back. As a goalie you only get it while the puck is in the other team's half, and you keep control of your player. Click a key to remove it."));
+            _settingsSectionVE.Add(GameUI.Note("Spectators and goalies can switch to a camera that follows the puck, like the jumbotron. Press the key again to switch back. As a goalie you only get it while the puck is in the other team's half, and you keep control of your player."));
 
             // Music has its own options window in the MUSIC tab; this only leads there.
             var musicOptions = GameUI.Button("MUSIC OPTIONS", GoToMusicOptions);
             musicOptions.style.alignSelf = UITK.Align.FlexStart;
             _settingsSectionVE.Add(GameUI.Section("MUSIC", musicOptions));
-            _settingsSectionVE.Add(GameUI.Note("The other music settings are in the MUSIC tab, under OPTIONS. The music player's corner is under SCREEN LAYOUT."));
+            _settingsSectionVE.Add(GameUI.Note("All the music settings, including the music player's corner, are in the MUSIC tab under OPTIONS."));
 
             _settingsSectionVE.Add(GameUI.Section("ADMIN",
                 GameUI.ToggleInput("ENABLE MUTEMOD COMMANDS", _cmd.enableAdminSettings, enabled =>
@@ -91,13 +91,75 @@ namespace PoncePuck.Keybinds
                     Perf.LogLongFrames = _cmd.enableDebugLogging = on;
                     SaveConfigsAndRefresh();
                 })));
-            _settingsSectionVE.Add(GameUI.Note("Both write to the game's log file, Player.log. LIVE LOGGING records the players you meet and your mute list. DEBUG LOGGING adds more detail for tracking down problems, including every stutter (a frame over 50 ms) and how much of it was this mod."));
+            _settingsSectionVE.Add(GameUI.Note("Both write to the game's log file, Player.log. LIVE LOGGING records the players you meet and your mute list. DEBUG LOGGING adds more detail for tracking down problems, including every stutter (a frame over 50 ms) and how much of each one came from this mod."));
+
+            _settingsSectionVE.Add(MakeContributors());
         }
 
-        // In DebugMode's order (Off, Simple, Advanced), and ScreenCorner's.
+        // ---------- contributors ----------
+
+        // Steam name and SteamID64, from their profile links (steamcommunity.com/id/Amikiir,
+        // /id/_vyth_, /id/oomtm450). The ID keeps working when someone renames their custom link.
+        private static readonly string[][] Contributors =
+        {
+            new[] { "Amikiir", "76561198067045734" },
+            new[] { "_Vyth_", "76561198120665103" },
+            new[] { "oomtm450", "76561198025378067" },
+        };
+
+        // Last in SETTINGS: a game table like PUCK CAM's, one row per person.
+        private UITK.VisualElement MakeContributors()
+        {
+            var table = GameUI.Table(false,
+                GameUI.Column("Name", "CONTRIBUTORS", grow: 1f),
+                GameUI.Column("Actions", "", fit: true));
+            foreach (var person in Contributors)
+            {
+                string steamId = person[1];
+                GameUI.AddRow(table, new UITK.Label(person[0]), GameUI.RowButton("STEAM PROFILE", () => OpenContributor(steamId)));
+            }
+            table.style.marginBottom = 16;
+            return table;
+        }
+
+        // In the Steam overlay, like STEAM PROFILE in PLAYERS; in the browser when the overlay is off.
+        private static void OpenContributor(string steamId)
+        {
+            try
+            {
+                if (SteamIntegrationManager.IsOverlayEnabled) SteamIntegrationManager.OpenOverlayToUser(steamId);
+                else Application.OpenURL("https://steamcommunity.com/profiles/" + steamId);
+            }
+            catch (Exception e) { Debug.LogWarning("[PPKB] Could not open the Steam profile: " + e.Message); }
+        }
+
+        // SHOW: the game's DebugMode (Off, Simple, Advanced), with Simple as one line or as the box.
         private static readonly System.Collections.Generic.List<string> StatsModeChoices =
-            new System.Collections.Generic.List<string> { "OFF", "SIMPLE", "ADVANCED" };
-        private static readonly System.Collections.Generic.List<string> CornerChoices =
+            new System.Collections.Generic.List<string> { "OFF", "FPS AND PING", "SIMPLE", "ADVANCED" };
+
+        private string StatsShowName()
+        {
+            switch (HudLayout.StatsMode)
+            {
+                case DebugMode.Simple: return StatsModeChoices[_cmd.statsFpsPingOnly ? 1 : 2];
+                case DebugMode.Advanced: return StatsModeChoices[3];
+                default: return StatsModeChoices[0];
+            }
+        }
+
+        private void SetFpsPingOnly(bool on)
+        {
+            if (_cmd.statsFpsPingOnly == on) return;
+            HudLayout.FpsPingOnly = _cmd.statsFpsPingOnly = on;
+            HudLayout.Changed();
+            SaveConfigsAndRefresh();
+        }
+
+        // In StatsTextColor's order.
+        private static readonly System.Collections.Generic.List<string> StatsColorChoices =
+            new System.Collections.Generic.List<string> { "GAME", "WHITE", "YELLOW", "GREEN", "CYAN" };
+        // In ScreenCorner's order.
+        internal static readonly System.Collections.Generic.List<string> CornerChoices =
             new System.Collections.Generic.List<string> { "BOTTOM RIGHT", "BOTTOM LEFT", "TOP RIGHT", "TOP LEFT" };
 
         private static string CornerName(ScreenCorner corner)
@@ -105,11 +167,10 @@ namespace PoncePuck.Keybinds
             return CornerChoices[Mathf.Clamp((int)corner, 0, CornerChoices.Count - 1)];
         }
 
-        // Where the game's UI sits: UI WIDTH for ultrawide screens, and the music player's corner.
+        // Where the game's UI sits: UI WIDTH for ultrawide screens.
         private UITK.VisualElement MakeScreenSection()
         {
             UITK.Slider width = null;
-            UITK.DropdownField musicCorner;
             UITK.IVisualElementScheduledItem save = null;
             var slider = GameUI.SliderInput("UI WIDTH (%)", HudLayout.MinUiWidth, 100f, _cmd.uiWidthPercent, 0, v =>
             {
@@ -126,15 +187,20 @@ namespace PoncePuck.Keybinds
             var full = GameUI.Button("FULL WIDTH", () => width.value = 100f);
             full.style.marginLeft = 8;
             buttons.Add(full);
-            var corner = GameUI.DropdownInput("MUSIC PLAYER", CornerChoices, CornerName(_cmd.musicCorner), v =>
+            return GameUI.Section("SCREEN LAYOUT", slider, buttons);
+        }
+
+        // Where the music player sits on the screen; in MUSIC > OPTIONS.
+        private UITK.VisualElement MakeMusicCornerRow()
+        {
+            return GameUI.DropdownInput("CORNER", CornerChoices, CornerName(_cmd.musicCorner), v =>
             {
                 int i = CornerChoices.IndexOf(v);
                 if (i < 0) return;
                 HudLayout.MusicCorner = _cmd.musicCorner = (ScreenCorner)i;
                 HudLayout.Changed();
                 SaveConfigsAndRefresh();
-            }, out musicCorner);
-            return GameUI.Section("SCREEN LAYOUT", slider, buttons, corner);
+            }, out _);
         }
 
         // The game's F5 stats: show them from here, and where and how they sit.
@@ -151,23 +217,33 @@ namespace PoncePuck.Keybinds
             };
 
             var rows = new System.Collections.Generic.List<UITK.VisualElement>();
-            int mode = (int)HudLayout.StatsMode;
-            if (HudLayout.CanShowStats && mode >= 0 && mode < StatsModeChoices.Count)
+            if (HudLayout.CanShowStats)
             {
-                rows.Add(GameUI.DropdownInput("SHOW", StatsModeChoices, StatsModeChoices[mode], v =>
+                // One choice for what shows: FPS AND PING is the game's simple stats as one line,
+                // so it can't be picked together with SIMPLE.
+                rows.Add(GameUI.DropdownInput("SHOW", StatsModeChoices, StatsShowName(), v =>
                 {
-                    int i = StatsModeChoices.IndexOf(v);
-                    if (i >= 0) HudLayout.SetStatsMode((DebugMode)i);
+                    switch (StatsModeChoices.IndexOf(v))
+                    {
+                        case 0: HudLayout.SetStatsMode(DebugMode.Off); break;
+                        case 1: SetFpsPingOnly(true); HudLayout.SetStatsMode(DebugMode.Simple); break;
+                        case 2: SetFpsPingOnly(false); HudLayout.SetStatsMode(DebugMode.Simple); break;
+                        case 3: HudLayout.SetStatsMode(DebugMode.Advanced); break;
+                    }
                 }, out modeField));
                 // F5 still works with the panel open; follow it. This runs while the row is in the
                 // panel, also with the panel closed, until the tab is built again (a cheap check).
                 var field = modeField;
                 field.schedule.Execute(() =>
                 {
-                    int now = (int)HudLayout.StatsMode;
-                    if (now >= 0 && now < StatsModeChoices.Count && field.value != StatsModeChoices[now])
-                        field.SetValueWithoutNotify(StatsModeChoices[now]);
+                    string now = StatsShowName();
+                    if (field.value != now) field.SetValueWithoutNotify(now);
                 }).Every(250);
+            }
+            else
+            {
+                // Without SHOW (the game changed), the one-line choice still needs a place.
+                rows.Add(GameUI.ToggleInput("FPS AND PING ONLY", _cmd.statsFpsPingOnly, SetFpsPingOnly));
             }
             rows.Add(GameUI.DropdownInput("CORNER", CornerChoices, CornerName(_cmd.statsCorner), v =>
             {
@@ -177,12 +253,15 @@ namespace PoncePuck.Keybinds
                 HudLayout.Changed();
                 SaveConfigsAndRefresh();
             }, out cornerField));
-            rows.Add(GameUI.ToggleInput("FPS AND PING ONLY", _cmd.statsFpsPingOnly, on =>
+            int color = Mathf.Clamp((int)_cmd.statsTextColor, 0, StatsColorChoices.Count - 1);
+            rows.Add(GameUI.DropdownInput("TEXT COLOR", StatsColorChoices, StatsColorChoices[color], v =>
             {
-                HudLayout.FpsPingOnly = _cmd.statsFpsPingOnly = on;
+                int i = StatsColorChoices.IndexOf(v);
+                if (i < 0) return;
+                HudLayout.TextColor = _cmd.statsTextColor = (StatsTextColor)i;
                 HudLayout.Changed();
                 SaveConfigsAndRefresh();
-            }));
+            }, out _));
             rows.Add(GameUI.ToggleInput("MENU JOIN / HOST PANEL", _cmd.statsServerPanel, on =>
             {
                 HudLayout.ServerPanel = _cmd.statsServerPanel = on;
@@ -210,39 +289,54 @@ namespace PoncePuck.Keybinds
             float lastPlayed = 0f;
             UITK.Slider slider = null;
             UITK.IVisualElementScheduledItem save = null;
+            UITK.VisualElement sound = null, volume = null;
+            // One choice: off, or what counts as mentioning you. @everyone and teams can't count
+            // with mentions off, so they aren't a toggle of their own.
+            var mentions = GameUI.DropdownInput("@MENTIONS", MentionChoices, MentionName(), v =>
+            {
+                int i = MentionChoices.IndexOf(v);
+                if (i < 0) return;
+                Mentions.Enabled = _cmd.enableMentions = i > 0;
+                if (i > 0) Mentions.Groups = _cmd.mentionGroups = i == 2;
+                sound.SetEnabled(i > 0);
+                volume.SetEnabled(i > 0);
+                SaveConfigsAndRefresh();
+            }, out _);
+            sound = GameUI.ToggleInput("MENTION SOUND", _cmd.mentionSound, on =>
+            {
+                Mentions.SoundOn = _cmd.mentionSound = on;
+                if (on) Mentions.PlaySound();
+                SaveConfigsAndRefresh();
+            });
+            volume = GameUI.SliderInput("MENTION VOLUME", 0f, 1f, _cmd.mentionVolume, 2, v =>
+            {
+                Mentions.Volume = _cmd.mentionVolume = v;
+                // Saved when the dragging is over.
+                if (save == null) save = _settingsSectionVE.schedule.Execute(SaveConfigsAndRefresh);
+                save.ExecuteLater(500);
+                // To hear it while dragging, not on every step.
+                if (Time.realtimeSinceStartup - lastPlayed < 0.4f) return;
+                lastPlayed = Time.realtimeSinceStartup;
+                Mentions.PlaySound();
+            }, out slider);
+            sound.SetEnabled(_cmd.enableMentions);
+            volume.SetEnabled(_cmd.enableMentions);
             return GameUI.Section("CHAT",
                 GameUI.ToggleInput("SUGGEST COMMANDS AND PLAYERS", _cmd.suggestCommands, on =>
                 {
                     ChatPicker.SuggestCommands = _cmd.suggestCommands = on;
                     SaveConfigsAndRefresh();
                 }),
-                GameUI.ToggleInput("@MENTIONS IN CHAT", _cmd.enableMentions, on =>
-                {
-                    Mentions.Enabled = _cmd.enableMentions = on;
-                    SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("INCLUDE @EVERYONE AND TEAMS", _cmd.mentionGroups, on =>
-                {
-                    Mentions.Groups = _cmd.mentionGroups = on;
-                    SaveConfigsAndRefresh();
-                }),
-                GameUI.ToggleInput("MENTION SOUND", _cmd.mentionSound, on =>
-                {
-                    Mentions.SoundOn = _cmd.mentionSound = on;
-                    if (on) Mentions.PlaySound();
-                    SaveConfigsAndRefresh();
-                }),
-                GameUI.SliderInput("MENTION VOLUME", 0f, 1f, _cmd.mentionVolume, 2, v =>
-                {
-                    Mentions.Volume = _cmd.mentionVolume = v;
-                    // Saved when the dragging is over.
-                    if (save == null) save = _settingsSectionVE.schedule.Execute(SaveConfigsAndRefresh);
-                    save.ExecuteLater(500);
-                    // To hear it while dragging, not on every step.
-                    if (Time.realtimeSinceStartup - lastPlayed < 0.4f) return;
-                    lastPlayed = Time.realtimeSinceStartup;
-                    Mentions.PlaySound();
-                }, out slider));
+                mentions, sound, volume);
+        }
+
+        // @MENTIONS: off, your name only, or your name, @everyone and the teams (@red, @blue, ...).
+        private static readonly System.Collections.Generic.List<string> MentionChoices =
+            new System.Collections.Generic.List<string> { "OFF", "MY NAME", "NAME, TEAMS, @EVERYONE" };
+
+        private string MentionName()
+        {
+            return MentionChoices[!_cmd.enableMentions ? 0 : _cmd.mentionGroups ? 2 : 1];
         }
 
         private void SetAdminEnabled(bool enabled)
