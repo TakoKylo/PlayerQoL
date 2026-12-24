@@ -183,6 +183,12 @@ namespace PoncePuck.Keybinds
                 HudLayout.Changed();
                 SaveConfigsAndRefresh();
             }));
+            rows.Add(GameUI.ToggleInput("MENU JOIN / HOST PANEL", _cmd.statsServerPanel, on =>
+            {
+                HudLayout.ServerPanel = _cmd.statsServerPanel = on;
+                HudLayout.Changed();
+                SaveConfigsAndRefresh();
+            }));
             rows.Add(GameUI.SliderInput("OPACITY", 0.1f, 1f, _cmd.statsOpacity, 2, v =>
             {
                 HudLayout.Opacity = _cmd.statsOpacity = v;

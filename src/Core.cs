@@ -207,6 +207,7 @@ namespace PoncePuck.Keybinds
             HudLayout.Opacity = Mathf.Clamp(_cmd.statsOpacity, 0.1f, 1f);
             HudLayout.Background = Mathf.Clamp01(_cmd.statsBackgroundOpacity);
             HudLayout.FpsPingOnly = _cmd.statsFpsPingOnly;
+            HudLayout.ServerPanel = _cmd.statsServerPanel;
             HudLayout.UiWidth = Mathf.Clamp(_cmd.uiWidthPercent, HudLayout.MinUiWidth, 100f);
             HudLayout.MusicCorner = Enum.IsDefined(typeof(ScreenCorner), _cmd.musicCorner) ? _cmd.musicCorner : ScreenCorner.BottomRight;
             HudLayout.Changed();

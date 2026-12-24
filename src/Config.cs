@@ -252,6 +252,9 @@ namespace PoncePuck.Keybinds
         public float statsBackgroundOpacity = 0.6f;
         // One small line with the frame rate and ping in place of the simple stats box (default off)
         public bool statsFpsPingOnly = false;
+        // The main menu's IP ADDRESS / PORT / PASSWORD / JOIN SERVER / HOST SERVER box, which the game
+        // shows while the F5 stats are on (default on, as in the game)
+        public bool statsServerPanel = true;
         // How much of the screen's width the game's UI uses, centred, for ultrawide screens (100: all of it)
         public float uiWidthPercent = 100f;
         // The corner of the game's music player (default: the game's own, bottom right)
