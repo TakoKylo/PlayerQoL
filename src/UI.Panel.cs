@@ -169,6 +169,9 @@ namespace PoncePuck.Keybinds
             t = Perf.Start();
             HudLayout.Tick();
             Perf.Stop("screen layout", t);
+            t = Perf.Start();
+            ArenaHider.Tick(gameObject);
+            Perf.Stop("arena", t);
 
             // Position settings: a cheap read of the local player's position; a change is applied
             // once it has settled (see RefreshSuppression).

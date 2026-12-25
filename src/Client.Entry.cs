@@ -117,6 +117,7 @@ public sealed class PoncePuck_Keybinds_ClientMod : global::IPuckPlugin
         try { PoncePuck.Keybinds.PuckCam.Stop(); } catch { }
         try { PoncePuck.Keybinds.PositionKeys.Stop(); } catch { }
         try { PoncePuck.Keybinds.HudLayout.Reset(); } catch { }
+        try { PoncePuck.Keybinds.ArenaHider.Show(); } catch { }
         
         try { _harmony?.UnpatchSelf(); } catch { }
         try { if (_host != null) UnityEngine.Object.Destroy(_host); } catch { }

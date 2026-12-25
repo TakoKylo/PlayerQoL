@@ -252,6 +252,8 @@ namespace PoncePuck.Keybinds
 
         // Keys that switch the puck cam on and off, for spectators and goalies
         public List<string> puckCamKeys = new List<string> { "B" };
+        // How far up the ice the puck has to be for a goalie to get it (off: wherever it is)
+        public PuckCamLine puckCamLine = PuckCamLine.RedLine;
 
         // The game's F5 stats; the defaults are the game's own look (bottom right, 60% black box)
         public ScreenCorner statsCorner = ScreenCorner.BottomRight;
@@ -268,6 +270,8 @@ namespace PoncePuck.Keybinds
         public float uiWidthPercent = 100f;
         // The corner of the game's music player (default: the game's own, bottom right)
         public ScreenCorner musicCorner = ScreenCorner.BottomRight;
+        // Only the rink is drawn, nothing outside the boards (default off, as in the game)
+        public bool hideArena = false;
 
         // Debug settings
         public bool enableDebugLogging = false;  // Enable debug logging (default off)

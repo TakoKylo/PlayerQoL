@@ -12,6 +12,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using NLayer;
 
@@ -495,6 +496,8 @@ namespace PoncePuck.Keybinds
         /// passed along. The stream is read only forward; the decoder never needs to seek.</summary>
         private sealed class IcyStream : Stream
         {
+            // Some stations put a mark for their ad server in front of the song: "ADWTAG_200000 - Artist - Song".
+            private static readonly Regex AdTag = new Regex(@"^\s*ADWTAG_\w+\s*-\s*");
             private readonly Stream _body;
             private readonly int _metaInt;             // audio bytes between metadata blocks, or 0
             private readonly Action<string> _onTitle;
@@ -555,7 +558,7 @@ namespace PoncePuck.Keybinds
                     if (start < 0) return;
                     start += key.Length;
                     int end = meta.IndexOf("';", start, StringComparison.Ordinal);   // titles can hold a '
-                    if (end > start) _onTitle(meta.Substring(start, end - start).Trim());
+                    if (end > start) _onTitle(AdTag.Replace(meta.Substring(start, end - start), "").Trim());
                 }
                 finally { _untilMeta = _metaInt; }
             }

@@ -487,6 +487,8 @@ namespace PoncePuck.Keybinds
             ApplyChatSettings();
             // The screen layout and the F5 stats go back to the game's own look at once too.
             ApplyHudSettings();
+            ApplyArenaSettings();
+            PuckCam.Line = _cmd.puckCamLine;
             Perf.LogLongFrames = _cmd.enableDebugLogging;
         }
     }

@@ -1,5 +1,6 @@
 // KeybindRunner.UI.Settings.cs
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UITK = UnityEngine.UIElements;
 using UnityEngine.UIElements;
@@ -40,7 +41,7 @@ namespace PoncePuck.Keybinds
         }
 
         // SETTINGS tab, laid out like the game's SETTINGS window: a heading per group and one game
-        // row per option. Grouped by what they change: the screen, the F5 stats, chat, the puck cam,
+        // row per option. Grouped by what they change: the screen, the arena, the F5 stats, chat, the puck cam,
         // music, admin, then the logs.
         // Saves after a slider is dragged wait a moment, on _settingsSectionVE: it stays in the
         // panel when this tab is built again (on opening the panel or the tab), the sliders don't.
@@ -52,6 +53,15 @@ namespace PoncePuck.Keybinds
             _settingsSectionVE.Add(MakeScreenSection());
             _settingsSectionVE.Add(GameUI.Note("UI WIDTH is for ultrawide screens. It keeps the game's HUD and menus in the middle of the screen, using this much of its width. FIT 16:9 sets the right width for your screen, about 75% on 21:9 and 50% on 32:9. Names over players and dimmed backgrounds still cover the whole screen. The music player stays in the middle area, in the corner you pick in MUSIC > OPTIONS."));
 
+            _settingsSectionVE.Add(GameUI.Section("ARENA",
+                GameUI.ToggleInput("HIDE THE ARENA", _cmd.hideArena, on =>
+                {
+                    ArenaHider.On = _cmd.hideArena = on;
+                    ArenaHider.Changed();
+                    SaveConfigsAndRefresh();
+                })));
+            _settingsSectionVE.Add(GameUI.Note("Hides everything outside the boards: the building, the crowd and seats, the banners, scoreboards and speakers, and arenas from scenery mods. The ice, boards, glass and nets stay. It can also raise your frame rate. Only you see it, and turning it off brings everything straight back."));
+
             _settingsSectionVE.Add(MakeStatsSection());
             _settingsSectionVE.Add(GameUI.Note("Press " + HudLayout.StatsKey + " in game to switch the stats between off, simple and advanced, or pick one under SHOW. FPS AND PING shows the simple stats as one small line, and " + HudLayout.StatsKey + " keeps that style. Every TEXT COLOR except GAME is high contrast: the text is fully bright with a dark outline, so it's easier to read over the ice."));
 
@@ -62,7 +72,16 @@ namespace PoncePuck.Keybinds
                 GameUI.Column("Action", "PUCK CAM", grow: 1f), GameUI.Column("Keys", "", grow: 1f), GameUI.Column("Actions", "", fit: true));
             AddKeyRow(keys, "FOLLOW THE PUCK", _cmd.puckCamKeys);
             _settingsSectionVE.Add(keys);
-            _settingsSectionVE.Add(GameUI.Note("Spectators and goalies can switch to a camera that follows the puck, like the jumbotron. Press the key again to switch back. As a goalie you only get it while the puck is in the other team's half, and you keep control of your player."));
+            var line = GameUI.DropdownInput("GOALIE: ONLY PAST", PuckCamLineChoices, PuckCamLineChoices[Mathf.Clamp((int)_cmd.puckCamLine, 0, 2)], v =>
+            {
+                int i = PuckCamLineChoices.IndexOf(v);
+                if (i < 0) return;
+                PuckCam.Line = _cmd.puckCamLine = (PuckCamLine)i;
+                SaveConfigsAndRefresh();
+            }, out _);
+            line.style.marginTop = 8f;
+            _settingsSectionVE.Add(line);
+            _settingsSectionVE.Add(GameUI.Note("Spectators and goalies can switch to a camera that follows the puck, like the jumbotron. Press the key again to switch back. As a goalie you keep control of your player, and you get your own view back when the puck comes your way: RED LINE shows the puck cam while the puck is in the other team's half, BLUE LINE only while it is in the offensive zone, and OFF all the time."));
 
             // Music has its own options window in the MUSIC tab; this only leads there.
             var musicOptions = GameUI.Button("MUSIC OPTIONS", GoToMusicOptions);
@@ -95,6 +114,9 @@ namespace PoncePuck.Keybinds
 
             _settingsSectionVE.Add(MakeContributors());
         }
+
+        // In the order of PuckCamLine.
+        private static readonly List<string> PuckCamLineChoices = new List<string> { "OFF", "RED LINE", "BLUE LINE" };
 
         // ---------- contributors ----------
 

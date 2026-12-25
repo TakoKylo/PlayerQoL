@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -6,10 +7,14 @@ using Game = PoncePuck.Compat.Game;
 
 namespace PoncePuck.Keybinds
 {
+    /// <summary>The line the puck has to be past for a goalie to get the puck cam. Saved as a number.</summary>
+    public enum PuckCamLine { Off, RedLine, BlueLine }
+
     /// <summary>
     /// Puck cam: one key swaps a spectator's or goalie's view for a camera that follows the puck,
     /// the shot PonceArenaTweaks puts on the jumbotron during play. A goalie gets it only while the puck
-    /// is in the other team's half, and keeps control of their player.
+    /// is past the red line or the other team's blue line (SETTINGS > PUCK CAM; OFF is wherever the puck
+    /// is), and keeps control of their player.
     ///
     /// It uses the game's own replay camera. CameraManager picks the camera from the player's phase,
     /// so while the puck cam is showing, a request for the player's own camera is turned into one for the
@@ -29,9 +34,13 @@ namespace PoncePuck.Keybinds
         private const float CentreRadius = 3f;
         private const float SwingTime = 0.35f;
 
-        // How far into the other half the puck has to be before a goalie's view changes. It changes back
-        // right at the centre line, so a puck going back and forth over the line doesn't flicker.
-        private const float ShowPastCentre = 2f;
+        // A goalie's view changes and changes back this far apart, so a puck going back and forth over the
+        // line doesn't flicker. At the red line it changes back right on the line: from there on the puck is
+        // coming at them. At the blue line it changes right on the line, and back a little outside the zone.
+        private const float LineGap = 2f;
+
+        /// <summary>The setting.</summary>
+        public static PuckCamLine Line = PuckCamLine.RedLine;
 
         private static readonly MethodInfo _setActiveCamera = AccessTools.Method(typeof(CameraManager), "SetActiveCamera");
         private static readonly MethodInfo _activateForPlayer = AccessTools.Method(typeof(CameraManager), "ActivateCameraForPlayerGameState");
@@ -46,6 +55,16 @@ namespace PoncePuck.Keybinds
         private static float _yaw, _wantYaw, _yawSpeed;
         private static Vector3 _home;       // from centre ice towards the goalie's own net
         private static float _puckSeen;
+
+        // How long the picture may be missing before it is put back, and how long to keep looking after
+        // the puck cam goes off. A respawn is without a camera for a frame or two; that is normal.
+        private const float PictureGrace = 0.25f;
+        private const float WatchAfter = 3f;
+
+        private static readonly FieldInfo _overlayMap = AccessTools.Field(typeof(UIOverlays), "identifierOverlaysMap");
+        private static readonly MethodInfo _hideOverlay = AccessTools.Method(typeof(UIOverlays), "HideOverlay");
+        private static UIOverlays _overlays;
+        private static float _watchUntil, _pictureSeen;
 
         public static void Patch(Harmony h)
         {
@@ -90,22 +109,71 @@ namespace PoncePuck.Keybinds
             if (!_camera) return;
 
             _on = true;
+            _pictureSeen = Time.unscaledTime;
             _asSpectator = spectating;
-            Show(spectating || IsPuckInTheirHalf(player));
-            if (_on && !_showing) Echo("Puck cam on. It shows while the puck is in the other team's half.");
+            Show(spectating || IsPuckPastLine(player));
+            if (_on && !_showing)
+                Echo(Line == PuckCamLine.Off ? "Puck cam on."
+                    : "Puck cam on. It shows while the puck is past the " + (Line == PuckCamLine.BlueLine ? "other team's blue line." : "red line."));
         }
 
         /// <summary>
         /// Every frame. It stays on through whistles and goal replays, until the key is pressed again or
         /// the player is no longer the spectator or goalie who switched it on. A goalie only gets the
-        /// view while the puck is in the other team's half, and their own back when it returns.
+        /// view while the puck is past the line in the settings, and their own back when it returns.
         /// </summary>
         public static void Tick()
         {
-            if (!_on) return;
+            if (!_on && Time.unscaledTime > _watchUntil) return;
             var player = Game.LocalPlayer;
-            if (!StillApplies(player)) TurnOff();
-            else if (!_asSpectator) Show(IsPuckInTheirHalf(player));
+            if (_on)
+            {
+                if (!StillApplies(player)) TurnOff();
+                // Between the old character and the new one there is no view to go back to: stay on the puck.
+                else if (!_asSpectator) Show(IsPuckPastLine(player) || (_showing && IsWithoutCamera(player)));
+            }
+            KeepPicture(player);
+        }
+
+        /// <summary>
+        /// Being moved to the other net replaces the goalie's character, camera included, at the same moment
+        /// the puck cam hands the view back. If that ever leaves no camera on, or the game's black fade over
+        /// one that is, put the picture back instead of leaving the player with a black screen. If the new
+        /// character never came, there is only the puck cam to show.
+        /// </summary>
+        private static void KeepPicture(Player player)
+        {
+            float now = Time.unscaledTime;
+            var camera = CameraManager.GetActiveCamera();
+            bool on = camera && camera.IsEnabled;
+            if (!player || (on && !IsFadeUp())) { _pictureSeen = now; return; }
+            if (now - _pictureSeen < PictureGrace) return;
+
+            _pictureSeen = now;   // and if this doesn't do it, try again in a moment
+            try
+            {
+                if (on) _hideOverlay?.Invoke(_overlays, new object[] { "camera" });
+                else if (_on && IsWithoutCamera(player)) Show(true);
+                else _activateForPlayer.Invoke(null, new object[] { player });
+                camera = CameraManager.GetActiveCamera();
+                if (camera && camera.IsEnabled)
+                    Debug.Log("[PPKB] Puck cam: put the picture back (" + (on ? "black fade was stuck" : "no camera was on") + ").");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[PPKB] Puck cam could not put the picture back: " + (e.InnerException ?? e).Message);
+            }
+        }
+
+        private static bool IsWithoutCamera(Player player)
+        {
+            return player.Phase == PlayerPhase.Play && !player.PlayerCamera;
+        }
+
+        private static bool IsFadeUp()
+        {
+            return _overlays && _overlayMap?.GetValue(_overlays) is Dictionary<string, Overlay> map
+                && map.TryGetValue("camera", out var fade) && fade.IsShown;
         }
 
         private static bool StillApplies(Player player)
@@ -121,13 +189,14 @@ namespace PoncePuck.Keybinds
             return player.Phase == PlayerPhase.Play && player.Role == PlayerRole.Goalie && player.PlayerPosition;
         }
 
-        /// <summary>No puck in the goalie's own half. In warmup there can be many: any of them could be a shot.</summary>
-        private static bool IsPuckInTheirHalf(Player goalie)
+        /// <summary>No puck on the goalie's side of the line. In warmup there can be many: any of them could be a shot.</summary>
+        private static bool IsPuckPastLine(Player goalie)
         {
             var pucks = PuckRegistry.GetPucks();
             // The puck is gone a moment before a goal replay starts: don't flash the goalie's view in between.
             if (pucks.Count == 0) return _showing && Time.unscaledTime - _puckSeen < 0.5f;
             _puckSeen = Time.unscaledTime;
+            if (Line == PuckCamLine.Off) return true;
 
             // Which end is theirs: where their position spawns them.
             if (goalie.PlayerPosition) _home = Flat(goalie.PlayerPosition.transform.position - _camera.CenterPoint).normalized;
@@ -135,7 +204,8 @@ namespace PoncePuck.Keybinds
             float past = float.MaxValue;   // metres past the centre line, for the puck nearest home
             for (int i = 0; i < pucks.Count; i++)
                 if (pucks[i]) past = Mathf.Min(past, -Vector3.Dot(pucks[i].transform.position - _camera.CenterPoint, _home));
-            return past > (_showing ? 0f : ShowPastCentre);
+            float back = Line == PuckCamLine.BlueLine ? RinkConstants.BLUE_LINE_DISTANCE - LineGap : 0f;
+            return past > (_showing ? back : back + LineGap);
         }
 
         /// <summary>Back to the player's own view (mod switched off).</summary>
@@ -148,6 +218,7 @@ namespace PoncePuck.Keybinds
         private static void TurnOff()
         {
             _on = false;
+            _watchUntil = Time.unscaledTime + WatchAfter;
             Show(false);
         }
 
@@ -203,8 +274,9 @@ namespace PoncePuck.Keybinds
         }
 
         // The game goes to black and fades in on every camera change. A goalie can't afford that.
-        private static bool CameraFade_Prefix()
+        private static bool CameraFade_Prefix(UIOverlays __instance)
         {
+            _overlays = __instance;
             return !_switching;
         }
 
@@ -221,6 +293,7 @@ namespace PoncePuck.Keybinds
         private static void Follow(Transform camera, Vector3 centre, Puck puck)
         {
             bool cut = puck != _puck;
+            if (!cut && Time.deltaTime <= 0f) return;   // time stands still: smoothing would divide by it
             _puck = puck;
 
             Vector3 target = puck.transform.position;

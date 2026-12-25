@@ -161,6 +161,8 @@ namespace PoncePuck.Keybinds
                 ApplyMusicSettings();
                 ApplyChatSettings();
                 ApplyHudSettings();
+                ApplyArenaSettings();
+                PuckCam.Line = _cmd.puckCamLine;
                 Perf.LogLongFrames = _cmd.enableDebugLogging;
 
                 // Parse position settings from raw strings
@@ -213,6 +215,12 @@ namespace PoncePuck.Keybinds
             HudLayout.UiWidth = Mathf.Clamp(_cmd.uiWidthPercent, HudLayout.MinUiWidth, 100f);
             HudLayout.MusicCorner = Enum.IsDefined(typeof(ScreenCorner), _cmd.musicCorner) ? _cmd.musicCorner : ScreenCorner.BottomRight;
             HudLayout.Changed();
+        }
+
+        private void ApplyArenaSettings()
+        {
+            ArenaHider.On = _cmd.hideArena;
+            ArenaHider.Changed();
         }
 
         /// <summary>Hand the MUSIC > OPTIONS to the music toast.</summary>
