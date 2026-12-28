@@ -18,8 +18,12 @@ namespace PoncePuck.Keybinds
         private static string PlayerQoLDir => Path.Combine(ModHubDir, "PlayerQoL");
         
         // Current config paths (ModHub/PlayerQoL)
-        private static string CmdPath    => Path.Combine(PlayerQoLDir, "PonceKeybinds.Commands.json");
+        private static string CmdPath    => Path.Combine(PlayerQoLDir, "PlayerQoL.Settings.json");
         private static string LocalMutePath => Path.Combine(PlayerQoLDir, "PonceLocalMute.json");
+
+        // Our settings were in this file before. The Ponce Arena mod uses it too, and each of its
+        // saves dropped the settings it doesn't know, so now we only read it once (EnsureConfigs).
+        private static string SharedCmdPath => Path.Combine(PlayerQoLDir, "PonceKeybinds.Commands.json");
 
         // Legacy paths (config/playerinput) for migration
         private static string LegacyPlayerInputDir => Path.Combine(ConfigDir, "playerinput");
@@ -56,35 +60,39 @@ namespace PoncePuck.Keybinds
                 Directory.CreateDirectory(ModHubDir);
                 Directory.CreateDirectory(PlayerQoLDir);
                 
-                // Migrate old configs to new ModHub/PlayerQoL location
-                MigrateConfigsToModHub();
+                // Migrate an old mute file to the new ModHub/PlayerQoL location
+                MigrateMuteFileToModHub();
 
                 if (!File.Exists(CmdPath))
                 {
-                    var c = new CommandKeybindConfig();
-                    c.extraCommands.Add("/vs:J");
-                    c.extraCommands.Add("/vw:K");
-                    c.extraCommands.Add("/s:G");
-                    // new fields already have sane defaults
-                    AtomicWrite(CmdPath, JsonUtility.ToJson(c, true));
-                    Debug.Log("[PPKB] Created default command config: " + CmdPath);
+                    // Settings from before we had our own file, newest place first
+                    string before = new[] { SharedCmdPath, LegacyCmdPath, OldCmdPath }.FirstOrDefault(File.Exists);
+                    if (before != null)
+                    {
+                        AtomicWrite(CmdPath, File.ReadAllText(before));
+                        Debug.Log($"[PPKB] Copied the settings from {before} to {CmdPath}");
+                    }
+                    else
+                    {
+                        var c = new CommandKeybindConfig();
+                        c.extraCommands.Add("/vs:J");
+                        c.extraCommands.Add("/vw:K");
+                        c.extraCommands.Add("/s:G");
+                        // new fields already have sane defaults
+                        AtomicWrite(CmdPath, JsonUtility.ToJson(c, true));
+                        Debug.Log("[PPKB] Created default command config: " + CmdPath);
+                    }
                 }
 
             }
             catch (Exception e) { Debug.LogException(e); }
         }
         
-        private static void MigrateConfigsToModHub()
+        private static void MigrateMuteFileToModHub()
         {
             try
             {
                 // Migrate from config/playerinput (legacy) to ModHub/PlayerQoL
-                if (File.Exists(LegacyCmdPath) && !File.Exists(CmdPath))
-                {
-                    File.Copy(LegacyCmdPath, CmdPath);
-                    Debug.Log($"[PPKB] Migrated commands config to {PlayerQoLDir}");
-                }
-                
                 if (File.Exists(LegacyLocalMutePath) && !File.Exists(LocalMutePath))
                 {
                     File.Copy(LegacyLocalMutePath, LocalMutePath);
@@ -92,12 +100,6 @@ namespace PoncePuck.Keybinds
                 }
                 
                 // Also check very old paths (direct in config/)
-                if (File.Exists(OldCmdPath) && !File.Exists(CmdPath))
-                {
-                    File.Copy(OldCmdPath, CmdPath);
-                    Debug.Log($"[PPKB] Migrated commands config from old location to {PlayerQoLDir}");
-                }
-                
                 if (File.Exists(OldLocalMutePath) && !File.Exists(LocalMutePath))
                 {
                     File.Copy(OldLocalMutePath, LocalMutePath);
@@ -110,7 +112,7 @@ namespace PoncePuck.Keybinds
             }
         }
 
-        private static void AtomicWrite(string path, string content)
+        internal static void AtomicWrite(string path, string content)
         {
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, content);

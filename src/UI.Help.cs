@@ -66,7 +66,7 @@ namespace PoncePuck.Keybinds
             _settingsSectionVE.Add(GameUI.Note("Press " + HudLayout.StatsKey + " in game to switch the stats between off, simple and advanced, or pick one under SHOW. FPS AND PING shows the simple stats as one small line, and " + HudLayout.StatsKey + " keeps that style. Every TEXT COLOR except GAME is high contrast: the text is fully bright with a dark outline, so it's easier to read over the ice."));
 
             _settingsSectionVE.Add(MakeChatSection());
-            _settingsSectionVE.Add(GameUI.Note("Type / in chat to see the commands. After a command that needs a player, like /vk, the list shows the players, and picking one fills in their Steam ID (that works even for names with spaces). Type @ to mention a player or a team, or click a player on the scoreboard and choose MENTION."));
+            _settingsSectionVE.Add(GameUI.Note("Type / in chat to see the commands. After a command that needs a player, like /vk, the list shows the players, and picking one fills in their Steam ID (that works even for names with spaces). Type @ to mention a player or a team, or click a player on the scoreboard and choose MENTION. With the Ponce Arena mod on, the scoreboard opens that mod's menus instead."));
 
             var keys = GameUI.Table(false,
                 GameUI.Column("Action", "PUCK CAM", grow: 1f), GameUI.Column("Keys", "", grow: 1f), GameUI.Column("Actions", "", fit: true));
@@ -96,7 +96,7 @@ namespace PoncePuck.Keybinds
                     SetAdminEnabled(enabled);
                     SaveConfigsAndRefresh();
                 })));
-            _settingsSectionVE.Add(GameUI.Note("MuteMod commands only work on servers that run MuteMod. For admin commands, right-click a player on the scoreboard."));
+            _settingsSectionVE.Add(GameUI.Note("MuteMod commands only work on servers that run MuteMod. For admin commands, right-click a player on the scoreboard. With the Ponce Arena mod on, the scoreboard opens that mod's menus instead."));
 
             _settingsSectionVE.Add(GameUI.Section("LOGS",
                 GameUI.ToggleInput("LIVE LOGGING", _cmd.enableLiveLogging, on =>

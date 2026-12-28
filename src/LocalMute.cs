@@ -7,6 +7,7 @@
 // - Slider drags properly (we mask scoreboard clicks while a menu is open so UI Toolkit events reach the slider).
 // - “View profile” tries UIScoreboard internal method, then Steam overlay, then web.
 // - Name strike only (no emojis, no number changes).
+// - With the Ponce Arena mod on, scoreboard clicks and names are left to it (see IsArenaRow).
 
 using System;
 using System.Collections.Generic;
@@ -51,7 +52,8 @@ namespace PoncePuck.LocalMute
         public List<PlayerInfo> SavedPlayers = new List<PlayerInfo>(); // Renamed from SavedPlayers
         public List<PlayerInfo> BlockedPlayers = new List<PlayerInfo>();
         public List<PlayerInfo> RecentPlayers = new List<PlayerInfo>(); // Last 50 players encountered
-        public Dictionary<string, string> Notes = new Dictionary<string, string>(); // notes by SteamID, for any player
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, string> Notes; // where notes were before their own file (see LocalMuteStore.LoadNotes)
         public int Version = 9; // Increment version for new fields
     }
 
@@ -109,6 +111,7 @@ namespace PoncePuck.LocalMute
                 Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
                 if (!File.Exists(ConfigPath)) SaveAtomic();
                 Load();
+                LoadNotes();
             }
             catch (Exception e) { Debug.LogError("[LocalMute] EnsureLoaded failed: " + e); }
         }
@@ -508,38 +511,79 @@ namespace PoncePuck.LocalMute
             RefreshKeybindRunnerUI();
         }
 
+        // ---- notes ----
+
+        // Notes by SteamID, for any player. They have a file of their own because the Ponce Arena
+        // mod shares the mute file, and each of its saves dropped them.
+        private static Dictionary<string, string> _notes = new Dictionary<string, string>();
+        private static string NotesPath => Path.Combine(Path.GetDirectoryName(ConfigPath), "PlayerQoL.Notes.json");
+
+        // Ponce Arena puts this in a blocked record's notes to know the block came from its site.
+        private const string ArenaBlockMark = "poncepuck.net";
+
         /// <summary>
-        /// Store notes on any player, saved / blocked or not. The saved / blocked records keep a
-        /// copy too, as before. Does not refresh the panel (safe to call while it is being used).
+        /// Read the notes. The first time there is no notes file: they come from the mute file.
+        /// </summary>
+        private static void LoadNotes()
+        {
+            try
+            {
+                if (File.Exists(NotesPath))
+                {
+                    _notes = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText(NotesPath))
+                        ?? new Dictionary<string, string>();
+                    Config.Notes = null;
+                    return;
+                }
+
+                _notes = Config.Notes ?? new Dictionary<string, string>();
+                // The oldest notes are only on the saved and blocked records.
+                foreach (var p in Config.SavedPlayers.Concat(Config.BlockedPlayers))
+                {
+                    if (string.IsNullOrEmpty(p?.steamId) || string.IsNullOrEmpty(p.notes) || p.notes == ArenaBlockMark) continue;
+                    if (!_notes.ContainsKey(p.steamId)) _notes[p.steamId] = p.notes;
+                }
+                // They leave the mute file only once they are safely in their own.
+                if (_notes.Count == 0 || SaveNotes()) Config.Notes = null;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[LocalMute] Could not read the notes: " + e);
+                // Keep a copy of a file that can't be read: the next note saved writes over it.
+                try { File.Copy(NotesPath, NotesPath + ".bad", true); } catch { }
+            }
+        }
+
+        private static bool SaveNotes()
+        {
+            try
+            {
+                PoncePuck.Keybinds.KeybindRunner.AtomicWrite(NotesPath, JsonConvert.SerializeObject(_notes, Formatting.Indented));
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[LocalMute] Could not save the notes: " + e);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Store notes on any player, saved / blocked or not. Does not refresh the panel (safe to
+        /// call while it is being used).
         /// </summary>
         public static void SetPlayerNotes(string steamId, string notes)
         {
             if (string.IsNullOrEmpty(steamId)) return;
-            notes = notes ?? "";
-            if (Config.Notes == null) Config.Notes = new Dictionary<string, string>();
-            if (notes.Length > 0) Config.Notes[steamId] = notes;
-            else Config.Notes.Remove(steamId);
-
-            foreach (var p in Config.SavedPlayers) if (p.steamId == steamId) p.notes = notes;
-            foreach (var p in Config.BlockedPlayers) if (p.steamId == steamId) p.notes = notes;
-            SaveAtomic();
+            if (string.IsNullOrEmpty(notes)) _notes.Remove(steamId);
+            else _notes[steamId] = notes;
+            SaveNotes();
         }
 
         public static string GetPlayerNotes(string steamId)
         {
-            if (string.IsNullOrEmpty(steamId)) return "";
-
-            string kept;
-            if (Config.Notes != null && Config.Notes.TryGetValue(steamId, out kept) && kept != null) return kept;
-
-            // Notes written before the per-player map existed live only on the records.
-            var savedPlayer = Config.SavedPlayers.FirstOrDefault(p => p.steamId == steamId);
-            if (savedPlayer != null) return savedPlayer.notes ?? "";
-
-            var blockedPlayer = Config.BlockedPlayers.FirstOrDefault(p => p.steamId == steamId);
-            if (blockedPlayer != null) return blockedPlayer.notes ?? "";
-
-            return "";
+            string notes;
+            return !string.IsNullOrEmpty(steamId) && _notes.TryGetValue(steamId, out notes) ? notes ?? "" : "";
         }
 
         public static void RefreshKeybindRunnerUI()
@@ -1043,6 +1087,10 @@ namespace PoncePuck.LocalMute
                     LocalMuteStore.TrackRecentPlayer(sid.ToString(), playerName, $"https://steamcommunity.com/profiles/{sid}");
                 }
             }
+
+            // The Ponce Arena mod is on: its menus and its name colors are the ones to show.
+            if (ScoreboardUtil.IsArenaRow(row)) return;
+
             // LEFT click opens menu (and prevents default profile-open on left click)
             ScoreboardUtil.BindLeftClickOpensMenu(ui, row, player);
             // RIGHT click opens admin menu (if enabled)
@@ -1924,22 +1972,42 @@ internal static class ScoreboardUtil
         return row != null && _rowPlayers.TryGetValue(row, out p) && p ? p : null;
     }
 
+    // ===== giving way to the Ponce Arena mod =====
+    // Ponce Arena has its own player menu, admin menu and name colors on the scoreboard, and puts
+    // these two classes on every row it has hooked. Those rows are left to it. Our handlers can be
+    // on the same row, because we may load first and it can be switched on later, so they check on
+    // every click.
+    private const string ArenaLeftClickMark = "LM_LeftClickBound";
+    private const string ArenaRightClickMark = "LM_RightClickBound";
+
+    // Our own marks. They must differ from Ponce Arena's: it skips a row that already has its marks,
+    // so its menus never opened while both mods used the same names.
+    private const string LeftClickMark = "PPKB_LeftClickBound";
+    private const string RightClickMark = "PPKB_RightClickBound";
+
+    public static bool IsArenaRow(VisualElement row)
+    {
+        return row != null && (row.ClassListContains(ArenaLeftClickMark) || row.ClassListContains(ArenaRightClickMark));
+    }
+
     // LEFT click opens our player menu; swallow the game's own left-click handling on the row
     public static void BindLeftClickOpensMenu(UIScoreboard ui, VisualElement row, Player rowPlayer)
     {
         if (row == null) return;
         RememberRowPlayer(row, rowPlayer);
-        if (row.ClassListContains("LM_LeftClickBound")) return;
+        if (row.ClassListContains(LeftClickMark)) return;
 
         void Swallow(VisualElement ve)
         {
             ve.RegisterCallback<PointerDownEvent>((PointerDownEvent e) =>
             {
-                if (e.button == (int)MouseButton.LeftMouse) { e.StopImmediatePropagation(); e.StopPropagation(); }
+                if (e.button != (int)MouseButton.LeftMouse || IsArenaRow(row)) return;
+                e.StopImmediatePropagation(); e.StopPropagation();
             }, TrickleDown.TrickleDown);
 
             ve.RegisterCallback<ClickEvent>((ClickEvent e) =>
             {
+                if (IsArenaRow(row)) return;
                 e.StopImmediatePropagation(); e.StopPropagation();
             }, TrickleDown.TrickleDown);
         }
@@ -1948,7 +2016,7 @@ internal static class ScoreboardUtil
 
         row.RegisterCallback<PointerUpEvent>((PointerUpEvent ev) =>
         {
-            if (ev.button != (int)MouseButton.LeftMouse) return;
+            if (ev.button != (int)MouseButton.LeftMouse || IsArenaRow(row)) return;
             try
             {
                 var player = GetRowPlayer(row);
@@ -1958,21 +2026,21 @@ internal static class ScoreboardUtil
             ev.StopPropagation();
         });
 
-        row.AddToClassList("LM_LeftClickBound");
+        row.AddToClassList(LeftClickMark);
     }
 
     public static void BindRightClickOpensAdminMenu(UIScoreboard ui, VisualElement row, Player rowPlayer)
     {
         if (row == null) return;
         RememberRowPlayer(row, rowPlayer);
-        if (row.ClassListContains("LM_RightClickBound")) return;
+        if (row.ClassListContains(RightClickMark)) return;
 
         // The game opens its own menu on right-click, from a PointerUp handler on this same row.
         // Register on the trickle-down phase so that, while admin mode is on, the admin menu
         // replaces it; with admin mode off the event is left alone and the game's menu opens.
         row.RegisterCallback<PointerUpEvent>((PointerUpEvent ev) =>
         {
-            if (ev.button != (int)MouseButton.RightMouse) return;
+            if (ev.button != (int)MouseButton.RightMouse || IsArenaRow(row)) return;
             if (!LocalMuteStore.IsAdminModeEnabled()) return;
             try
             {
@@ -1984,7 +2052,7 @@ internal static class ScoreboardUtil
             ev.StopPropagation();
         }, TrickleDown.TrickleDown);
 
-        row.AddToClassList("LM_RightClickBound");
+        row.AddToClassList(RightClickMark);
     }
 
     private static void SendChatCommand(string command)
