@@ -71,6 +71,9 @@ namespace PoncePuck.Keybinds
         // Game keys per position: "POSITION|ACTION|MODIFIER|KEY", e.g. "G|Stop||<Mouse>/leftButton"
         public List<string> positionKeys = new List<string>();
 
+        // The position whose settings a pulled goalie gets (/gpull): "C", "LD"..., "" for the player's usual settings
+        public string pulledGoaliePosition = "";
+
         // Runtime-only parsed list (not serialized)
         [NonSerialized]
         public List<PositionSettingEntry> positionSettings = new List<PositionSettingEntry>();
