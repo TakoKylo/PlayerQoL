@@ -102,11 +102,11 @@ namespace PoncePuck.Keybinds
         HookKeyboardEvent(false);
         PoncePuck.Compat.MouseCapture.Release(PanelCaptureToken);
 
-        // The mod's OnDisable resets it too, but Destroy waits for the end of the frame, and an
-        // Update in between would lay the game's UI out again (HudLayout.Tick runs from here).
+        // The mod's OnDisable resets them too, but Destroy waits for the end of the frame, and an
+        // Update in between would lay the game's UI out again (their Ticks run from here).
         // Not when a new runner has taken over in the meantime (the mod turned off and on in one
         // frame): that would take its panel out of the UI bounds.
-        if (_instance == this) { try { HudLayout.Reset(); } catch { } }
+        if (_instance == this) { try { HudLayout.Reset(); } catch { } RetroHud.Reset(); }
     }
 
         private void Update()
@@ -169,6 +169,9 @@ namespace PoncePuck.Keybinds
             t = Perf.Start();
             HudLayout.Tick();
             Perf.Stop("screen layout", t);
+            t = Perf.Start();
+            RetroHud.Tick();
+            Perf.Stop("old HUD look", t);
             t = Perf.Start();
             ArenaHider.Tick(gameObject);
             Perf.Stop("arena", t);

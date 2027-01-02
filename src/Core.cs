@@ -15,7 +15,7 @@ namespace PoncePuck.Keybinds
         private static string GameDir  => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
         private static string ConfigDir => Path.Combine(GameDir, "config");
         private static string ModHubDir => Path.Combine(ConfigDir, "ModHub");
-        private static string PlayerQoLDir => Path.Combine(ModHubDir, "PlayerQoL");
+        internal static string PlayerQoLDir => Path.Combine(ModHubDir, "PlayerQoL");
         
         // Current config paths (ModHub/PlayerQoL)
         private static string CmdPath    => Path.Combine(PlayerQoLDir, "PlayerQoL.Settings.json");
@@ -205,7 +205,7 @@ namespace PoncePuck.Keybinds
             ChatPicker.SuggestCommands = _cmd.suggestCommands;
         }
 
-        /// <summary>Hand the SCREEN and F5 stats settings to HudLayout.</summary>
+        /// <summary>Hand the SCREEN and F5 stats settings to HudLayout, and the old HUD look to RetroHud.</summary>
         private void ApplyHudSettings()
         {
             HudLayout.Corner = Enum.IsDefined(typeof(ScreenCorner), _cmd.statsCorner) ? _cmd.statsCorner : ScreenCorner.BottomRight;
@@ -217,6 +217,7 @@ namespace PoncePuck.Keybinds
             HudLayout.UiWidth = Mathf.Clamp(_cmd.uiWidthPercent, HudLayout.MinUiWidth, 100f);
             HudLayout.MusicCorner = Enum.IsDefined(typeof(ScreenCorner), _cmd.musicCorner) ? _cmd.musicCorner : ScreenCorner.BottomRight;
             HudLayout.Changed();
+            RetroHud.Look = Enum.IsDefined(typeof(RetroLook), _cmd.retroLook) ? _cmd.retroLook : RetroLook.Off;
         }
 
         private void ApplyArenaSettings()

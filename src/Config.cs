@@ -270,6 +270,8 @@ namespace PoncePuck.Keybinds
         public float uiWidthPercent = 100f;
         // The corner of the game's music player (default: the game's own, bottom right)
         public ScreenCorner musicCorner = ScreenCorner.BottomRight;
+        // The HUD's look from before B323: the scorebug, or all of it (default off: the game's own look)
+        public RetroLook retroLook = RetroLook.Off;
         // Only the rink is drawn, nothing outside the boards (default off, as in the game)
         public bool hideArena = false;
 

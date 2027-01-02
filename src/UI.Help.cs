@@ -41,7 +41,7 @@ namespace PoncePuck.Keybinds
         }
 
         // SETTINGS tab, laid out like the game's SETTINGS window: a heading per group and one game
-        // row per option. Grouped by what they change: the screen, the arena, the F5 stats, chat, the puck cam,
+        // row per option. Grouped by what they change: the screen, the HUD's look, the arena, the F5 stats, chat, the puck cam,
         // music, admin, then the logs.
         // Saves after a slider is dragged wait a moment, on _settingsSectionVE: it stays in the
         // panel when this tab is built again (on opening the panel or the tab), the sliders don't.
@@ -52,6 +52,16 @@ namespace PoncePuck.Keybinds
 
             _settingsSectionVE.Add(MakeScreenSection());
             _settingsSectionVE.Add(GameUI.Note("UI WIDTH is for ultrawide screens. It keeps the game's HUD and menus in the middle of the screen, using this much of its width. FIT 16:9 sets the right width for your screen, about 75% on 21:9 and 50% on 32:9. Names over players and dimmed backgrounds still cover the whole screen. The music player stays in the middle area, in the corner you pick in MUSIC > OPTIONS."));
+
+            _settingsSectionVE.Add(GameUI.Section("OLD HUD LOOK",
+                GameUI.DropdownInput("OLD HUD", RetroLookChoices, RetroLookChoices[Mathf.Clamp((int)_cmd.retroLook, 0, RetroLookChoices.Count - 1)], v =>
+                {
+                    int i = RetroLookChoices.IndexOf(v);
+                    if (i < 0) return;
+                    RetroHud.Look = _cmd.retroLook = (RetroLook)i;
+                    SaveConfigsAndRefresh();
+                }, out _)));
+            _settingsSectionVE.Add(GameUI.Note("Brings back the look the game had before the B323 update. SCOREBUG changes the score, clock and period at the top: the old font, sizes and colors, with the shadows behind the numbers. FULL RETRO also changes the chat, your speed and stamina, the goal messages and the Tab scoreboard. Only you see it. With Stats Tooltip UI, FULL RETRO replaces its scoreboard look and keeps its stat cards, and SCOREBUG leaves its scoreboard as it is."));
 
             _settingsSectionVE.Add(GameUI.Section("ARENA",
                 GameUI.ToggleInput("HIDE THE ARENA", _cmd.hideArena, on =>
@@ -114,6 +124,9 @@ namespace PoncePuck.Keybinds
 
             _settingsSectionVE.Add(MakeContributors());
         }
+
+        // In the order of RetroLook.
+        private static readonly List<string> RetroLookChoices = new List<string> { "OFF", "SCOREBUG", "FULL RETRO" };
 
         // In the order of PuckCamLine.
         private static readonly List<string> PuckCamLineChoices = new List<string> { "OFF", "RED LINE", "BLUE LINE" };

@@ -342,10 +342,10 @@ namespace PoncePuck.Keybinds
             return text.Append(found.Text, done, found.Text.Length - done).ToString();
         }
 
-        /// <summary>A team's colour as chat has it; white for no team (the game's is too dark to read).</summary>
+        /// <summary>A team's colour as chat has it now; white for no team (the game's is too dark to read).</summary>
         public static Color ColorOf(PlayerTeam team)
         {
-            return team == PlayerTeam.Red || team == PlayerTeam.Blue ? PlayerUtils.GetTeamColor(team) : Color.white;
+            return team == PlayerTeam.Red || team == PlayerTeam.Blue ? RetroHud.ChatColor(team) : Color.white;
         }
 
         private static void Highlight(UIChatMessage row, Label label, bool on)
