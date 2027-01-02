@@ -126,13 +126,25 @@ namespace PoncePuck.Keybinds
                 if (player == null) return HockeyPosition.None;
                 if (player.Team == PlayerTeam.Spectator) return HockeyPosition.Spectator;
                 var claimed = player.PlayerPosition;
-                return claimed != null ? PositionFromName(claimed.Name) : HockeyPosition.None;
+                if (claimed == null) return HockeyPosition.None;
+                if (IsPulledGoalie(player, claimed)) return CommandKeybindConfig.ParsePosition(_cmd?.pulledGoaliePosition ?? "");
+                return PositionFromName(claimed.Name);
             }
             catch (Exception ex)
             {
                 DebugLog($"[PPKB] GetCurrentPosition error: {ex.Message}");
                 return HockeyPosition.None;
             }
+        }
+
+        /// <summary>
+        /// Skating after /gpull toggle. The server's goalie pull mod leaves the player in the goalie
+        /// position and only makes them an attacker, and a goalie again when they toggle back or play
+        /// stops. Following the role catches all of those; the command itself wouldn't.
+        /// </summary>
+        private static bool IsPulledGoalie(Player player, PlayerPosition claimed)
+        {
+            return player.Phase == PlayerPhase.Play && player.Role == PlayerRole.Attacker && claimed.Role == PlayerRole.Goalie;
         }
 
         /// <summary>The game's position names: "LW", "C", "RW", "LD", "RD", "G" (long forms accepted too).</summary>

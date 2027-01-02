@@ -836,6 +836,7 @@ namespace PoncePuck.Keybinds
         {
             var content = new UITK.VisualElement();
             content.style.display = UITK.DisplayStyle.None;
+            if (pos == HockeyPosition.Goalie) content.Add(MakePulledGoalieChoice());
 
             // The position's settings, one game table row each; the header names the position.
             var table = GameUI.Table(false,
@@ -865,6 +866,27 @@ namespace PoncePuck.Keybinds
 
             content.Add(MakePositionKeys(pos));
             return content;
+        }
+
+        // In the order of PulledGoalieChoices. "" is the player's usual settings, "G" keeps the goalie ones.
+        private static readonly string[] PulledGoaliePositions = { "", "LW", "C", "RW", "LD", "RD", "G" };
+        private static readonly List<string> PulledGoalieChoices = new List<string>
+        {
+            "USUAL SETTINGS", "LEFT WING", "CENTER", "RIGHT WING", "LEFT DEFENSE", "RIGHT DEFENSE", "GOALIE"
+        };
+
+        private UITK.VisualElement MakePulledGoalieChoice()
+        {
+            int chosen = Mathf.Max(0, Array.IndexOf(PulledGoaliePositions, _cmd.pulledGoaliePosition ?? ""));
+            var section = GameUI.Section("WHEN PULLED", GameUI.DropdownInput("PLAY AS", PulledGoalieChoices, PulledGoalieChoices[chosen], v =>
+            {
+                int i = PulledGoalieChoices.IndexOf(v);
+                if (i < 0) return;
+                _cmd.pulledGoaliePosition = PulledGoaliePositions[i];
+                SaveConfigsAndRefresh();
+            }, out _));
+            section.Add(GameUI.Note("For servers with /gpull toggle. While you're pulled and skating, you get this position's settings and keybinds. Your goalie ones come back when you return to goalie."));
+            return section;
         }
 
         // Handedness / Stick Sensitivity / Camera Angle don't meaningfully apply
